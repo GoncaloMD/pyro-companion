@@ -6,6 +6,10 @@ A small Windows tray app that logs your **MTG Arena** and **Magic Online** match
 **Download:** [the latest release](https://github.com/GoncaloMD/pyro-companion/releases/latest) (Windows 10 or 11), or from
 [pyroledger.com/companion](https://pyroledger.com/companion). It updates itself.
 
+**Code signing:** free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) (applied for; until it's in place, releases are unsigned and Windows may
+ask you to confirm with **More info → Run anyway**).
+
 ## What it does
 
 - Reads the files Arena and MTGO write about your matches, on your computer only: Arena's log; MTGO's game logs,
