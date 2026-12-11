@@ -1,0 +1,443 @@
+{
+  "schema": 1,
+  "client_version": "0.0.0-fixture",
+  "external_match_token": null,
+  "external_event_id": null,
+  "event_name": "Traditional_Ladder",
+  "format_hint": null,
+  "round": null,
+  "ended_at": "2026-11-26T03:12:43.177000+00:00",
+  "my_deck": {
+    "name": null,
+    "main": [
+      {
+        "name": "Into the Flood Maw",
+        "qty": 4,
+        "arena_id": 91588,
+        "mtgo_id": null,
+        "oracle_id": "8cb36a67-9206-4665-a03f-64f52ba559c4"
+      },
+      {
+        "name": "Steam Vents",
+        "qty": 4,
+        "arena_id": 68738,
+        "mtgo_id": null,
+        "oracle_id": "17039058-822d-409f-938c-b727a366ba63"
+      },
+      {
+        "name": "Sleight of Hand",
+        "qty": 4,
+        "arena_id": 86758,
+        "mtgo_id": null,
+        "oracle_id": "05a039ad-1689-4d13-b393-6c1219583b5d"
+      },
+      {
+        "name": "Opt",
+        "qty": 4,
+        "arena_id": 70206,
+        "mtgo_id": null,
+        "oracle_id": "713332c1-5bd8-400f-bfff-c1ca0697a043"
+      },
+      {
+        "name": "Spell Pierce",
+        "qty": 2,
+        "arena_id": 79505,
+        "mtgo_id": null,
+        "oracle_id": "d64b0848-0193-4025-ba62-63ecd8fb9f50"
+      },
+      {
+        "name": "Spell Snare",
+        "qty": 2,
+        "arena_id": 98389,
+        "mtgo_id": null,
+        "oracle_id": "38877c68-b69b-4ee1-8e8f-5137a184a8f7"
+      },
+      {
+        "name": "Sear",
+        "qty": 1,
+        "arena_id": 98475,
+        "mtgo_id": null,
+        "oracle_id": "23b11fdc-61b5-4f5e-ad80-f81b729fc91d"
+      },
+      {
+        "name": "Long River's Pull",
+        "qty": 2,
+        "arena_id": 91594,
+        "mtgo_id": null,
+        "oracle_id": "f1993767-1d07-49c8-b8dc-04ec9840a999"
+      },
+      {
+        "name": "Anthropological Mission",
+        "qty": 4,
+        "arena_id": 106623,
+        "mtgo_id": null,
+        "oracle_id": "535c0280-fdb5-4ff8-8608-c2f98b8a7ffc"
+      },
+      {
+        "name": "Burst Lightning",
+        "qty": 2,
+        "arena_id": 102793,
+        "mtgo_id": null,
+        "oracle_id": "ac2086fe-98ee-4280-9c7c-c5c2d6548a8b"
+      },
+      {
+        "name": "Ral, Crackling Wit",
+        "qty": 3,
+        "arena_id": 91766,
+        "mtgo_id": null,
+        "oracle_id": "3c970f43-17da-4187-a084-efd53b579067"
+      },
+      {
+        "name": "Impractical Joke",
+        "qty": 2,
+        "arena_id": 102578,
+        "mtgo_id": null,
+        "oracle_id": "c8da73ed-2834-4094-8723-a4ad75660290"
+      },
+      {
+        "name": "Fire Magic",
+        "qty": 1,
+        "arena_id": 96001,
+        "mtgo_id": null,
+        "oracle_id": "c87db803-3490-41bc-af7a-78f99bcd77c8"
+      },
+      {
+        "name": "Torch the Tower",
+        "qty": 1,
+        "arena_id": 86855,
+        "mtgo_id": null,
+        "oracle_id": "10d33e95-3e5d-447e-ba4a-acd3c33b4045"
+      },
+      {
+        "name": "Flashback",
+        "qty": 3,
+        "arena_id": 102574,
+        "mtgo_id": null,
+        "oracle_id": "02070488-9203-4304-9392-a111d20218c5"
+      },
+      {
+        "name": "Ajani Unrelenting",
+        "qty": 2,
+        "arena_id": 106487,
+        "mtgo_id": null,
+        "oracle_id": "71620e92-45a4-49cb-94d5-348013ecf886"
+      },
+      {
+        "name": "Spirebluff Canal",
+        "qty": 4,
+        "arena_id": 90617,
+        "mtgo_id": null,
+        "oracle_id": "eb0d8093-5f93-4b25-9384-08f9731bfb28"
+      },
+      {
+        "name": "Multiversal Passage",
+        "qty": 1,
+        "arena_id": 97998,
+        "mtgo_id": null,
+        "oracle_id": "17770eeb-ecbf-4510-af2d-acececfbe146"
+      },
+      {
+        "name": "Starting Town",
+        "qty": 4,
+        "arena_id": 96172,
+        "mtgo_id": null,
+        "oracle_id": "d04e0975-f401-41b8-a9db-9bcf9cbbce66"
+      },
+      {
+        "name": "Island",
+        "qty": 6,
+        "arena_id": 70502,
+        "mtgo_id": null,
+        "oracle_id": "b2c6aa39-2d2a-459c-a555-fb48ba993373"
+      },
+      {
+        "name": "Mountain",
+        "qty": 3,
+        "arena_id": 70504,
+        "mtgo_id": null,
+        "oracle_id": "a3fb7228-e76b-4e96-a40e-20b5fed75685"
+      },
+      {
+        "name": "Stormcarved Coast",
+        "qty": 1,
+        "arena_id": 79089,
+        "mtgo_id": null,
+        "oracle_id": "4722105b-0085-4bb8-bca1-9de0d3eb5600"
+      }
+    ],
+    "side": [
+      {
+        "name": "Flashfreeze",
+        "qty": 1,
+        "arena_id": 94018,
+        "mtgo_id": null,
+        "oracle_id": "eaf98e03-729b-4145-b2af-c910c415c15d"
+      },
+      {
+        "name": "Impractical Joke",
+        "qty": 1,
+        "arena_id": 102578,
+        "mtgo_id": null,
+        "oracle_id": "c8da73ed-2834-4094-8723-a4ad75660290"
+      },
+      {
+        "name": "Ghost Vacuum",
+        "qty": 1,
+        "arena_id": 92348,
+        "mtgo_id": null,
+        "oracle_id": "4ef583ab-e0a0-4e4b-bd65-af766038b1fd"
+      },
+      {
+        "name": "Soul-Guide Lantern",
+        "qty": 1,
+        "arena_id": 70748,
+        "mtgo_id": null,
+        "oracle_id": "1b5e6560-ff2e-4475-96cb-63f64c8a86db"
+      },
+      {
+        "name": "Essence Burn",
+        "qty": 2,
+        "arena_id": 106312,
+        "mtgo_id": null,
+        "oracle_id": "f1216f36-00fd-4d03-85c1-f4910a02d4d0"
+      },
+      {
+        "name": "Annul",
+        "qty": 2,
+        "arena_id": 96620,
+        "mtgo_id": null,
+        "oracle_id": "d08e9784-75f7-4164-ac48-d06160f8c56b"
+      },
+      {
+        "name": "Spell Snare",
+        "qty": 1,
+        "arena_id": 98389,
+        "mtgo_id": null,
+        "oracle_id": "38877c68-b69b-4ee1-8e8f-5137a184a8f7"
+      },
+      {
+        "name": "Avengers Disassembled",
+        "qty": 3,
+        "arena_id": 105019,
+        "mtgo_id": null,
+        "oracle_id": "34493cf5-7586-48ef-806d-57273b2ab034"
+      },
+      {
+        "name": "Bothersome Noisemaker",
+        "qty": 3,
+        "arena_id": 103465,
+        "mtgo_id": null,
+        "oracle_id": "978e07fd-8b8c-4eab-850e-e4c0e712251e"
+      }
+    ],
+    "commander": [],
+    "fingerprint": "ae2276bdba8eee73525b4ca6f78ad956707e396c7b7ac344f6d4721dae572dd1"
+  },
+  "pod": null,
+  "special": null,
+  "outcome": "Win",
+  "source": "arena",
+  "source_detail": "arena-log",
+  "external_match_id": "00000000-0000-4000-8000-0000000000a1",
+  "event_kind": "Ladder",
+  "started_at": "2026-11-26T02:51:59.339000+00:00",
+  "games": [
+    {
+      "number": 1,
+      "result": "Loss",
+      "end_reason": "Concede",
+      "on_play": true,
+      "mulligans": 0,
+      "turns": 33,
+      "opp_cards_seen": [
+        {
+          "name": "Hallowed Fountain",
+          "qty": 1,
+          "arena_id": 69399,
+          "mtgo_id": null,
+          "oracle_id": "f1750962-a87c-49f6-b731-02ae971ac6ea"
+        },
+        {
+          "name": "Steam Vents",
+          "qty": 1,
+          "arena_id": 68738,
+          "mtgo_id": null,
+          "oracle_id": "17039058-822d-409f-938c-b727a366ba63"
+        },
+        {
+          "name": "Consult the Star Charts",
+          "qty": 1,
+          "arena_id": 96625,
+          "mtgo_id": null,
+          "oracle_id": "e921839f-9d91-41a9-bc89-016af3c757aa"
+        },
+        {
+          "name": "Shattered Sanctum",
+          "qty": 1,
+          "arena_id": 79088,
+          "mtgo_id": null,
+          "oracle_id": "c854ecb0-cc60-4c48-a9aa-7f2348a7a8c6"
+        },
+        {
+          "name": "Twinned Vision",
+          "qty": 1,
+          "arena_id": 106399,
+          "mtgo_id": null,
+          "oracle_id": "fa1cc78f-26bc-4d5d-973b-7cb7d7490973"
+        },
+        {
+          "name": "Sundown Pass",
+          "qty": 1,
+          "arena_id": 79090,
+          "mtgo_id": null,
+          "oracle_id": "5ad0b405-cca4-475e-985c-4d7e3599d87e"
+        },
+        {
+          "name": "No More Lies",
+          "qty": 1,
+          "arena_id": 89134,
+          "mtgo_id": null,
+          "oracle_id": "ead1ee6a-e0da-46d5-89e8-31e8c0270bc2"
+        },
+        {
+          "name": "Gloomlake Verge",
+          "qty": 1,
+          "arena_id": 92360,
+          "mtgo_id": null,
+          "oracle_id": "d71bda4c-3dee-4398-8fd0-f77d8743b887"
+        },
+        {
+          "name": "Tablet of Discovery",
+          "qty": 1,
+          "arena_id": 102591,
+          "mtgo_id": null,
+          "oracle_id": "19cf5798-4600-4a66-b1c7-de77bde157d0"
+        },
+        {
+          "name": "Inevitable Defeat",
+          "qty": 1,
+          "arena_id": 95718,
+          "mtgo_id": null,
+          "oracle_id": "d68439b5-7011-4b1d-a7da-14ef0f4d9994"
+        },
+        {
+          "name": "Day of Judgment",
+          "qty": 1,
+          "arena_id": 77481,
+          "mtgo_id": null,
+          "oracle_id": "d057289d-5e28-43d5-8ff3-4a1bc723477d"
+        },
+        {
+          "name": "Sear",
+          "qty": 1,
+          "arena_id": 98475,
+          "mtgo_id": null,
+          "oracle_id": "23b11fdc-61b5-4f5e-ad80-f81b729fc91d"
+        },
+        {
+          "name": "Stock Up",
+          "qty": 1,
+          "arena_id": 94869,
+          "mtgo_id": null,
+          "oracle_id": "2251e34e-4ce8-4452-9dc6-d8cce8583996"
+        },
+        {
+          "name": "Jeskai Revelation",
+          "qty": 1,
+          "arena_id": 95720,
+          "mtgo_id": null,
+          "oracle_id": "61b6b1d1-4350-41c1-ac47-835b2831f24a"
+        },
+        {
+          "name": "Cori Mountain Monastery",
+          "qty": 1,
+          "arena_id": 95780,
+          "mtgo_id": null,
+          "oracle_id": "35c60b66-8c85-432e-90fe-99c19d21ed15"
+        },
+        {
+          "name": "Flashback",
+          "qty": 1,
+          "arena_id": 102574,
+          "mtgo_id": null,
+          "oracle_id": "02070488-9203-4304-9392-a111d20218c5"
+        },
+        {
+          "name": "Great Hall of the Biblioplex",
+          "qty": 1,
+          "arena_id": 102716,
+          "mtgo_id": null,
+          "oracle_id": "a8c70dab-1e27-4a9c-bd2d-910d5720d02d"
+        },
+        {
+          "name": "Island",
+          "qty": 1,
+          "arena_id": 58441,
+          "mtgo_id": null,
+          "oracle_id": "b2c6aa39-2d2a-459c-a555-fb48ba993373"
+        },
+        {
+          "name": "Plains",
+          "qty": 1,
+          "arena_id": 58437,
+          "mtgo_id": null,
+          "oracle_id": "bc71ebf6-2056-41f7-be35-b2e5c34afa99"
+        },
+        {
+          "name": "Sundown Pass",
+          "qty": 1,
+          "arena_id": 102723,
+          "mtgo_id": null,
+          "oracle_id": "5ad0b405-cca4-475e-985c-4d7e3599d87e"
+        },
+        {
+          "name": "Sunbillow Verge",
+          "qty": 1,
+          "arena_id": 95066,
+          "mtgo_id": null,
+          "oracle_id": "a202276b-1f1b-4277-95ee-26877a204f5e"
+        },
+        {
+          "name": "Mistrise Village",
+          "qty": 1,
+          "arena_id": 95789,
+          "mtgo_id": null,
+          "oracle_id": "339f5334-b65a-445a-a016-20e997e0b4bb"
+        }
+      ],
+      "my_deck_changes": null
+    },
+    {
+      "number": 2,
+      "result": "Win",
+      "end_reason": "Concede",
+      "on_play": true,
+      "mulligans": 1,
+      "turns": 10,
+      "opp_cards_seen": [],
+      "my_deck_changes": null
+    },
+    {
+      "number": 3,
+      "result": "Win",
+      "end_reason": "Game",
+      "on_play": false,
+      "mulligans": 0,
+      "turns": 14,
+      "opp_cards_seen": [],
+      "my_deck_changes": null
+    }
+  ],
+  "opponent": {
+    "colors_seen": "WUBR",
+    "commander": []
+  },
+  "completeness": {
+    "has_event": true,
+    "has_deck": true,
+    "has_play_draw": true,
+    "has_opp_cards": true,
+    "results_certain": true
+  },
+  "_note": "opp_cards_seen is per match in this fixture (attached to game 1); the real parser splits by game."
+}

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "client_version": "0.0.0-fixture",
+  "external_match_token": null,
+  "external_event_id": null,
+  "event_name": "Standard League",
+  "format_hint": "CSTANDARD",
+  "round": null,
+  "ended_at": null,
+  "my_deck": null,
+  "pod": null,
+  "special": null,
+  "outcome": "Win",
+  "source": "mtgo",
+  "source_detail": "mtgo-history",
+  "external_match_id": "100000003",
+  "event_kind": "League",
+  "started_at": "2026-11-26T00:25:21.525000+00:00",
+  "games": [
+    {
+      "number": 1,
+      "result": "Win",
+      "end_reason": null,
+      "on_play": null,
+      "mulligans": null,
+      "turns": null,
+      "opp_cards_seen": [],
+      "my_deck_changes": null
+    },
+    {
+      "number": 2,
+      "result": "Win",
+      "end_reason": null,
+      "on_play": null,
+      "mulligans": null,
+      "turns": null,
+      "opp_cards_seen": [],
+      "my_deck_changes": null
+    }
+  ],
+  "opponent": {
+    "colors_seen": null,
+    "commander": []
+  },
+  "completeness": {
+    "has_event": false,
+    "has_deck": false,
+    "has_play_draw": false,
+    "has_opp_cards": false,
+    "results_certain": true
+  },
+  "_note": "History-only: per-game order is unknown (only totals), so games are listed wins first. No league id exists; the importer groups league matches (§7.3.1). Pairs with a game log by start time when one exists."
+}

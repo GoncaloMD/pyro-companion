@@ -1,0 +1,23 @@
+# build output
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+publish/
+Releases/
+
+# raw client data: account details, never commit (architecture §11)
+*.log
+*.dat
+*.mtga
+corpus/raw/
+grouping *.xml
+mtgo_game_history
+recordings/
+*.jsonl
+spikes/05-sign-in/consent/config.js
+
+# Python spike caches
+__pycache__/
+*.pyc

@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    The dev flag (imported by the App and the CLI). Until the webapp's companion pages ship to pyroledger.com, sign-in's
+    consent page and the Inbox live on the dev server: a build with PyroDevSiteOrigin set sends them there.
+    Debug builds default to http://localhost:5173; Release builds go to pyroledger.com unless packed with
+    `build/pack.ps1 -Dev`. Overrides at run time: PYRO_COMPANION_CONSENT_ORIGIN, then companion.json's consent_origin.
+  -->
+  <PropertyGroup>
+    <PyroDevSiteOrigin Condition="'$(PyroDevSiteOrigin)' == '' and '$(Configuration)' == 'Debug'">http://localhost:5173</PyroDevSiteOrigin>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PyroDevSiteOrigin" Value="$(PyroDevSiteOrigin)" Condition="'$(PyroDevSiteOrigin)' != ''" />
+    <AssemblyMetadata Include="PyroDevUpdateUrl" Value="$(PyroDevUpdateUrl)" Condition="'$(PyroDevUpdateUrl)' != ''" />
+  </ItemGroup>
+</Project>
