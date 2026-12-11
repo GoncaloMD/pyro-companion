@@ -1,0 +1,90 @@
+# Builds and tests every push and pull request. A version tag (v0.2.0, v0.2.1-rc1, ...) also packs the release from
+# this source with build/pack.ps1 -Public and publishes it to this repo's GitHub releases, where the app's update check
+# (Updates.Repository) and pyroledger.com/companion's download button find it.
+#
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# A tag with a hyphen (v0.2.1-rc1) is published as a pre-release: releases/latest/download links and stable installs
+# skip it. Code signing (SignPath Foundation) slots in before the upload once the project is approved.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  VPK_VERSION: 1.2.161
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build Companion.slnx -c Release
+
+      - name: Test
+        run: dotnet test Companion.slnx -c Release --no-build
+
+  release:
+    name: Pack and publish
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write   # create the release and upload its files
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version $env:VPK_VERSION
+
+      - name: Version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "pre=$(if ($version.Contains('-')) { '--pre' } else { '' })" >> $env:GITHUB_OUTPUT
+
+      # The latest published release, so vpk pack adds a delta package (small updates for installed copies)
+      - name: Fetch the previous release
+        shell: pwsh
+        run: |
+          vpk download github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --channel win `
+            --token "${{ secrets.GITHUB_TOKEN }}" -o Releases
+          if ($LASTEXITCODE -ne 0) { Write-Host "No previous release: packing without a delta" }
+          exit 0
+
+      - name: Pack
+        shell: pwsh
+        run: .\build\pack.ps1 -Version ${{ steps.version.outputs.version }} -Public
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          vpk upload github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --channel win `
+            --publish ${{ steps.version.outputs.pre }} --releaseName "Pyro Companion ${{ steps.version.outputs.version }}" `
+            --tag "${{ github.ref_name }}" --token "${{ secrets.GITHUB_TOKEN }}" -o Releases
