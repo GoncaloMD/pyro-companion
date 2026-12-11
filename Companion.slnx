@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Companion.App/Companion.App.csproj" />
+    <Project Path="src/Companion.Cli/Companion.Cli.csproj" />
+    <Project Path="src/Companion.Contracts/Companion.Contracts.csproj" />
+    <Project Path="src/Companion.Core/Companion.Core.csproj" />
+    <Project Path="src/Companion.MtgoAgent/Companion.MtgoAgent.csproj" />
+    <Project Path="src/Companion.Sources.Arena/Companion.Sources.Arena.csproj" />
+    <Project Path="src/Companion.Sources.Mtgo/Companion.Sources.Mtgo.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Companion.Core.Tests/Companion.Core.Tests.csproj" />
+    <Project Path="tests/Companion.Sources.Arena.Tests/Companion.Sources.Arena.Tests.csproj" />
+    <Project Path="tests/Companion.Sources.Mtgo.Tests/Companion.Sources.Mtgo.Tests.csproj" />
+  </Folder>
+</Solution>
