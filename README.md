@@ -40,6 +40,10 @@ dotnet test Companion.slnx
 A local build signs in against a Pyro Ledger dev server (`build/DevSite.props`); `build/pack.ps1 -Public` builds
 against pyroledger.com. Packing needs [vpk](https://docs.velopack.io) (`dotnet tool install -g vpk --version 1.2.161`).
 
+**Releases are built by GitHub Actions** (`.github/workflows/build.yml`), never on a PC: every push is built and
+tested, and pushing a version tag (`git tag v0.2.0`, `git push origin v0.2.0`) packs that source and publishes it as a
+release. A tag with a hyphen (`v0.2.1-rc1`) becomes a pre-release.
+
 | Project | What it is |
 |---|---|
 | `Companion.App` | The tray app (Avalonia), `PyroCompanion.exe` |
