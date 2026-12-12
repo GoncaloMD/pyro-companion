@@ -5,7 +5,7 @@ namespace Companion.Sources.Arena;
 
 /// <summary>
 /// One Arena game, play by play (masterplan E6), and its board (game log v2, ledger
-/// docs/game-replay-viewer-proposal.md §2–3): reads its GRE game-state messages' annotations (zone transfers, new
+/// docs/game-replay-viewer-proposal.md Â§2â€“3): reads its GRE game-state messages' annotations (zone transfers, new
 /// turns, life, damage, tokens) and objects (attackers, blockers) into <see cref="GameEvent"/>s, and keeps the board
 /// those same messages describe (zones, objects, tapped, counters, power / toughness, attachments, life) for
 /// <see cref="BoardRecorder"/>: a snapshot at each turn's start and each message's exact change. Players become
@@ -16,28 +16,31 @@ public sealed class GameLogBuilder
     /// <summary>A runaway game keeps its first events only (the record still has to fit the upload).</summary>
     public const int MaxEvents = BoardRecorder.MaxEvents;
 
-    private sealed record Obj(int? GrpId, int? Owner, int? Controller, bool Hidden, string? Type, bool Tapped, int[]? Pt);
+    private sealed record Obj(int? GrpId, int? Owner, int? Controller, bool Hidden, string? Type, bool Tapped, int[]? Pt,
+                              int? Parent = null, int? SourceGrp = null);
     private sealed record Zone(string Type, int? Owner, int[] Ids);
     private sealed record Persistent(int? Affector, int[] Affected, bool Counter, bool Attachment, int? CounterType, int Count);
 
     private readonly Dictionary<int, Obj> _objects = [];
-    private readonly Dictionary<int, Zone> _zones = [];              // zoneId → its type ("Battlefield", "Hand"…) and contents
-    private readonly Dictionary<int, int> _root = [];                // instance id → the first id of the same object
+    private readonly Dictionary<int, Zone> _zones = [];              // zoneId â†’ its type ("Battlefield", "Hand"â€¦) and contents
+    private readonly Dictionary<int, int> _root = [];                // instance id â†’ the first id of the same object
     private readonly Dictionary<int, Persistent> _persistent = [];  // counters and attachments, by annotation id
-    private readonly Dictionary<int, int> _life = [];                // seat → life
+    private readonly Dictionary<int, int> _life = [];                // seat â†’ life
     private readonly HashSet<int> _states = [];                     // gameStateIds read (a resend adds nothing)
     private readonly HashSet<(int Turn, int Id)> _attacks = [], _blocks = [];
     private readonly List<int> _cards = [];                          // grpIds, first-named order
-    private readonly Dictionary<int, int> _index = [];               // grpId → index in _cards
+    private readonly Dictionary<int, int> _index = [];               // grpId â†’ index in _cards
     private readonly BoardRecorder _board = new();
     private List<int> _hand = [], _handBefore = [];                  // my hand's instance ids until turn 1 (now, before this message)
     private List<int>? _opening;
     private GameEvent? _turnOne;                                     // turn 1's start, held through the mulligans
     private int _turn;
     private int _seat;
-    private readonly Dictionary<int, int> _handles = [];             // a spell's (root id) or ability's instance id → its event
+    private readonly Dictionary<int, int> _handles = [];             // a spell's (root id) or ability's instance id â†’ its event
     private readonly Dictionary<int, (int Affector, int Index, int[] Affected)> _targetSpecs = [];   // TargetSpec by annotation id
     private readonly HashSet<int> _abilities = [], _tokens = [], _copied = [];     // stack abilities told, roots with a token event
+    private readonly Dictionary<int, (int Creature, int Spell)> _prepared = [];   // Arena's "prepared" designations, by annotation id
+    private readonly Dictionary<int, (string? Who, int? Card)> _onStack = [];   // abilities on the stack, not yet resolved
     private readonly HashSet<int> _known = [];                       // objects I've seen outside my library, or looked at
     private List<(int Root, int Card)>? _look;                       // the cards of my library I'm looking at, until the next message
 
@@ -51,7 +54,7 @@ public sealed class GameLogBuilder
         var hasTurnInfo = gsm.TryGetProperty("turnInfo", out var ti);
         var turnGiven = hasTurnInfo && Int(ti, "turnNumber") is not null;
         if (turnGiven) _turn = Math.Max(_turn, Int(ti, "turnNumber")!.Value);
-        if (Str(gsm, "type") == "GameStateType_Full") _persistent.Clear();
+        if (Str(gsm, "type") == "GameStateType_Full") { _persistent.Clear(); _prepared.Clear(); }
         _handBefore = _hand;
 
         if (gsm.TryGetProperty("zones", out var zones))
@@ -80,6 +83,13 @@ public sealed class GameLogBuilder
                 _targetSpecs[id] = spec;
                 continue;
             }
+            // A prepare card's spell half, prepared (a copy in exile) for this creature: Arena's Designation, its
+            // affector the creature, PreparedCopyZcid the copy
+            if (types.Contains("AnnotationType_Designation") && DetailInt(pa, "PreparedCopyZcid") is { } copy && Int(pa, "affectorId") is { } creature)
+            {
+                _prepared[id] = (creature, copy);
+                continue;
+            }
             var counter = types.Contains("AnnotationType_Counter");
             var attachment = types.Contains("AnnotationType_Attachment");
             if (!counter && !attachment) continue;
@@ -87,7 +97,10 @@ public sealed class GameLogBuilder
                 DetailInt(pa, "counter_type"), DetailInt(pa, "count") ?? 0);
         }
         foreach (var id in gsm.TryGetProperty("diffDeletedPersistentAnnotationIds", out var dp) ? dp.EnumerateArray() : default)
+        {
             _persistent.Remove(id.GetInt32());
+            _prepared.Remove(id.GetInt32());
+        }
 
         // Objects first (annotations name them), but their attacks / blocks come after this state's annotations
         var combat = new List<(GameEvent E, int Key, int? Target)>();
@@ -103,14 +116,16 @@ public sealed class GameLogBuilder
                 int[]? pt = creature && Value(o, "power") is { } pw && Value(o, "toughness") is { } tg ? [pw, tg] : null;
                 var obj = _objects[id] = new Obj(Int(o, "grpId"), owner, Int(o, "controllerSeatId") ?? owner,
                     owner != _seat && Str(o, "visibility") == "Visibility_Private", Str(o, "type"),
-                    o.TryGetProperty("isTapped", out var tp) && tp.ValueKind == JsonValueKind.True, pt);
+                    o.TryGetProperty("isTapped", out var tp) && tp.ValueKind == JsonValueKind.True, pt,
+                    Int(o, "parentId") is { } par and > 0 ? par : null, Int(o, "objectSourceGrpId"));
                 var onStack = Int(o, "zoneId") is { } sz && _zones.GetValueOrDefault(sz)?.Type == "Stack";
                 // An activated or triggered ability put on the stack (mana abilities never are): its source is the object
+                // (the ability is an object of its own, on the stack until Arena deletes it: its resolve)
                 if (onStack && obj.Type == "GameObjectType_Ability" && _abilities.Add(id))
                 {
-                    var source = Int(o, "parentId") is { } pid and > 0 ? pid : (int?)null;
-                    var src = source is { } parent ? _objects.GetValueOrDefault(parent) : null;
-                    later.Add((new GameEvent(_turn, Who(obj.Controller), "ability", src is null ? null : Card(src)), source is { } k ? Root(k) : 0, id));
+                    var source = obj.Parent;
+                    _onStack[id] = (Who(obj.Controller), SourceCard(obj));
+                    later.Add((new GameEvent(_turn, Who(obj.Controller), "ability", SourceCard(obj)), source is { } k ? Root(k) : 0, id));
                 }
                 if (owner == _seat && obj.GrpId > 0 && Int(o, "zoneId") is { } zid && _zones.GetValueOrDefault(zid) is { Type: "Library" } lib
                     && lib.Owner == _seat && (Str(o, "visibility") == "Visibility_Public" || Ids(o, "viewers").Contains(_seat)))
@@ -130,6 +145,15 @@ public sealed class GameLogBuilder
             _objects.Remove(id.GetInt32());
 
         var annotations = gsm.TryGetProperty("annotations", out var anns) ? anns.EnumerateArray().ToList() : [];
+        // Abilities leaving the stack now (resolved, or countered): deleted, or no longer on it
+        var deleted = (gsm.TryGetProperty("diffDeletedInstanceIds", out var dd) ? dd.EnumerateArray().Select(x => x.GetInt32()) : [])
+            .Concat(annotations.Where(a => Types(a).Contains("AnnotationType_AbilityInstanceDeleted")).SelectMany(a => Ids(a, "affectedIds")))
+            .ToHashSet();
+        var leaving = _onStack.Keys.Where(id => deleted.Contains(id) || _objects.ContainsKey(id) && !OnStackNow(gsm, id)).ToList();
+        var resolveLater = leaving.Where(id => later.Any(x => x.Ability == id)).ToList();   // put on and resolved in one message
+        var started = annotations.Where(a => Types(a).Contains("AnnotationType_ResolutionStart")).Select(a => Int(a, "affectorId")).OfType<int>().ToHashSet();
+        // (one whose resolution began in an earlier message, a choice in between: resolved before this message's effects)
+        foreach (var id in leaving.Except(resolveLater).Where(id => !started.Contains(id)).ToList()) TellResolve(id, annotations);
         // An object's new instance id (a zone change) is the same object
         foreach (var a in annotations)
             if (Types(a).Contains("AnnotationType_ObjectIdChanged") && DetailInt(a, "orig_id") is { } from && DetailInt(a, "new_id") is { } to && from != to)
@@ -159,7 +183,9 @@ public sealed class GameLogBuilder
             var types = Types(a);
             var affected = Ids(a, "affectedIds");
 
-            if (types.Contains("AnnotationType_NewTurnStarted"))
+            if (types.Contains("AnnotationType_ResolutionStart") && Int(a, "affectorId") is { } res && leaving.Contains(res) && !resolveLater.Contains(res))
+                TellResolve(res, annotations);
+            else if (types.Contains("AnnotationType_NewTurnStarted"))
             {
                 if (!turnGiven) _turn++;     // the first turn's state may not carry its number yet
                 int? active = ti.ValueKind == JsonValueKind.Object ? Int(ti, "activePlayer") : null;
@@ -218,7 +244,11 @@ public sealed class GameLogBuilder
                 }
         }
         if (later.Count > 0 || combat.Count > 0) StartTurnOne();
-        foreach (var (e, key, ability) in later) _handles[ability] = Add(e, key == 0 ? null : key);
+        foreach (var (e, key, ability) in later)
+        {
+            _handles[ability] = Add(e, key == 0 ? null : key, ability: ability);
+            if (resolveLater.Contains(ability)) TellResolve(ability, annotations);
+        }
         // A copy of a permanent spell resolves into a token (unless Arena said so already)
         foreach (var id in copyPermanents)
             if (_tokens.Add(Root(id))) Add(new GameEvent(_turn, Who(_objects.GetValueOrDefault(id)?.Controller), "token", Card(id)), Root(id));
@@ -236,6 +266,31 @@ public sealed class GameLogBuilder
             if (zone.Type != "Library")
                 foreach (var id in zone.Ids) _known.Add(Root(id));
         _board.Apply(View());
+    }
+
+    /// <summary>Whether this message still shows the ability on the stack (absent from its objects: unchanged).</summary>
+    private bool OnStackNow(JsonElement gsm, int id)
+    {
+        foreach (var o in gsm.TryGetProperty("gameObjects", out var objs) ? objs.EnumerateArray() : default)
+            if (Int(o, "instanceId") == id) return Int(o, "zoneId") is { } z && _zones.GetValueOrDefault(z)?.Type == "Stack";
+        return true;
+    }
+
+    /// <summary>An ability left the stack: its <c>resolve</c> (<c>countered</c> when a counter did it), about its own object.</summary>
+    private void TellResolve(int id, List<JsonElement> annotations)
+    {
+        if (!_onStack.Remove(id, out var ab)) return;
+        StartTurnOne();
+        var countered = annotations.Any(a => Types(a).Contains("AnnotationType_ZoneTransfer") && Ids(a, "affectedIds").Contains(id)
+                                             && Detail(a, "category")?.GetString() == "Countered");
+        Add(new GameEvent(_turn, ab.Who, countered ? "countered" : "resolve", ab.Card), id);
+    }
+
+    /// <summary>An ability's card: its source's (the object it came from, else the card Arena names as its source).</summary>
+    private int? SourceCard(Obj ability)
+    {
+        if (ability.Parent is { } p && _objects.TryGetValue(p, out var src) && Card(src) is { } c) return c;
+        return ability.SourceGrp is > 0 and var grp ? Card(new Obj(grp, ability.Controller, ability.Controller, false, null, false, null)) : null;
     }
 
     /// <summary>The look under way, told: what was seen and, as far as <paramref name="annotations"/> say, where it went.</summary>
@@ -288,7 +343,7 @@ public sealed class GameLogBuilder
         return new GameLog(GameLog.CurrentVersion, [.. _cards.Select(card)], opening, events, objects, turns);
     }
 
-    private int Add(GameEvent e, int? key = null, int? target = null) => _board.AddEvent(e, key, target);
+    private int Add(GameEvent e, int? key = null, int? target = null, int? ability = null) => _board.AddEvent(e, key, target, ability);
 
     /// <summary>The board as the messages so far describe it (zones in the order of their objects' ids).</summary>
     private BoardRecorder.View View()
@@ -306,14 +361,22 @@ public sealed class GameLogBuilder
             foreach (var id in zone.Ids)
             {
                 var obj = _objects.GetValueOrDefault(id);
-                if (obj is not null && obj.Type is not ("GameObjectType_Card" or "GameObjectType_Token")) continue;   // abilities on the stack
+                if (obj is { Type: "GameObjectType_Ability" } && type == "stack" && _abilities.Contains(id))
+                {
+                    var who = Who(obj.Controller ?? obj.Owner) ?? "opp";
+                    if (seen.Add(id)) things.Add(new BoardRecorder.Thing(id, who, who, "stack", SourceCard(obj), Ability: true));
+                    continue;
+                }
+                if (obj is not null && obj.Type is not ("GameObjectType_Card" or "GameObjectType_Token")) continue;
                 var key = Root(id);
                 if (!seen.Add(key)) continue;
                 var owner = Who(obj?.Owner ?? zone.Owner) ?? "opp";
                 var side = type is "battlefield" or "stack" ? Who(obj?.Controller ?? obj?.Owner) ?? owner : Who(zone.Owner) ?? owner;
                 var onField = type == "battlefield" && obj is not null;
+                var host = _prepared.Values.FirstOrDefault(p => p.Spell == id).Creature;
                 things.Add(new BoardRecorder.Thing(key, owner, side, type, obj is null ? null : Card(obj),
-                    onField && obj!.Tapped, onField ? Counters(id) : null, onField ? obj!.Pt : null, onField ? AttachedTo(id) : null));
+                    onField && obj!.Tapped, onField ? Counters(id) : null, onField ? obj!.Pt : null, onField ? AttachedTo(id) : null,
+                    PreparedFor: host != 0 ? Root(host) : null));
             }
         }
         int Count(string type, int? seat) => _zones.Values.Where(z => z.Type == type && z.Owner == seat).Sum(z => z.Ids.Length);
@@ -371,7 +434,7 @@ public sealed class GameLogBuilder
     };
 
     /// <summary>Arena's counter kinds (the GRE's <c>CounterType</c>, read from the client 2026-12-09): +1/+1, -1/-1,
-    /// +1/+2… as signs; the rest as their lowercase name ("loyalty", "oil").</summary>
+    /// +1/+2â€¦ as signs; the rest as their lowercase name ("loyalty", "oil").</summary>
     public static string CounterName(int kind)
     {
         if (kind < 0 || kind >= CounterNames.Length || CounterNames[kind].Length == 0) return $"#{kind}";

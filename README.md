@@ -18,11 +18,12 @@ ask you to confirm with **More info → Run anyway**).
   sideboarding, and the cards your opponents showed.
 - Optionally keeps a move-by-move record of every game (with every player name removed) so you can replay it in Pyro Ledger.
 - **Never** sends your screen name, your opponents' names, chat, or raw log text. It never plays, clicks or changes
-  anything in either game.
+  anything in your games, decks or game accounts.
 
 **The MTGO add-on** (optional, on by default, switch it off in the tray) reads the running MTGO client through
 [MTGOSDK](https://github.com/videre-project/MTGOSDK) for what MTGO's files leave out: your exact deck, your
-sideboarding and your draws. It only reads. Using third-party tools with MTG Arena or MTGO is your choice, at your own
+sideboarding and your draws. It attaches to the MTGO process and hooks a few of MTGO's own methods to watch the
+match; it never plays, clicks or changes your games or decks. Using third-party tools with MTG Arena or MTGO is your choice, at your own
 risk under their terms.
 
 The app shows its terms on first run (`src/Companion.App/Terms.cs`); Pyro Ledger's

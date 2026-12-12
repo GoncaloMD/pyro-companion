@@ -39,7 +39,7 @@ public sealed record ClientMatchRecord(
     /// server applies the new records (<c>apply_rederived_match</c>, ledger docs/game-recording-plan.md §7), keeping
     /// whatever the user changed by hand.
     /// </summary>
-    public const int ReaderVersion = 2;   // 2 (2026-12-10): resolve events (cast / resolution split, none across turns), tokens and combat life on their causes, foils named
+    public const int ReaderVersion = 4;   // 2 (2026-12-10): resolve events (cast / resolution split, none across turns), tokens and combat life on their causes, foils named; 3 (2026-12-11): Arena abilities as stack objects with their resolve; 4 (2026-12-12): Arena prepared spells name their creature
 }
 
 /// <param name="Log">What happened in the game, play by play (masterplan E6), when the source can tell; dropped
@@ -102,6 +102,8 @@ public sealed record GameLog(
 /// <param name="Top">v2, <c>look</c>: those I put back on top, when the log says (scry).</param>
 /// <param name="Bottom">v2, <c>look</c>: those I put on the bottom, when the log says (scry).</param>
 /// <param name="Gy">v2, <c>look</c>: those that went to my graveyard from the look (surveil, mill-like picks).</param>
+/// <param name="Ab">v2, Arena <c>ability</c> only: the ability's own object on the stack (<see cref="LogObject.Ability"/>);
+/// <paramref name="O"/> stays its source. Its <c>resolve</c> / <c>countered</c> event has that object as <paramref name="O"/>.</param>
 /// <remarks>Unset fields are left out of the JSON (a game has hundreds of events).</remarks>
 public sealed record GameEvent(
     int T,
@@ -119,14 +121,19 @@ public sealed record GameEvent(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? ToObjs = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Top = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Bottom = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Gy = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Gy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Ab = null);
 
 /// <summary>One object of a game log v2: its id (the log's own, 1, 2…), its card when it first appeared (null: face
-/// down or hidden) and whose it is.</summary>
+/// down or hidden) and whose it is. <see cref="Ability"/> (Arena): an activated or triggered ability on the stack, its
+/// card its source's, its owner its controller. <see cref="PreparedFor"/> (Arena): a prepared spell (a prepare
+/// card's spell half, in exile), the creature it was prepared for, as Arena states it.</summary>
 public sealed record LogObject(
     int Id,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? C,
-    string Owner);
+    string Owner,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Ability = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedFor = null);
 
 /// <summary>The board at a turn's start (its first event, normally <c>turn</c>). <see cref="Active"/>: whose turn.</summary>
 public sealed record TurnStart(

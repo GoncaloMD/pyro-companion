@@ -36,6 +36,7 @@ internal sealed class TrayApp : Application
     private readonly NativeMenuItem _name = new("Set MTGO screen name…");
     private readonly NativeMenuItem _record = new("Keep full game records") { ToggleType = MenuItemToggleType.CheckBox };
     private readonly NativeMenuItem _autostart = new("Start with Windows") { ToggleType = MenuItemToggleType.CheckBox };
+    private readonly NativeMenuItem _report = new("Report a problem…");
     private readonly NativeMenuItem _quit = new("Quit");
     private Window? _open;
 
@@ -59,6 +60,7 @@ internal sealed class TrayApp : Application
         _record.Click += (_, _) => _runtime.SetRecording(!_runtime.Snapshot.Recording);
         _autostart.Click += (_, _) => { Autostart.Set(!Autostart.Enabled); _autostart.IsChecked = Autostart.Enabled; };
         _updateAction.Click += (_, _) => UpdateAction();
+        _report.Click += (_, _) => ReportProblem();
         _quit.Click += (_, _) => Quit();
 
         _tray = new TrayIcon
@@ -71,7 +73,7 @@ internal sealed class TrayApp : Application
                 _arena, _mtgo, _addonLine, new NativeMenuItemSeparator(),
                 _logged, _loggedName, _loggedOpen, _inbox, _link, new NativeMenuItemSeparator(),
                 _addon, _name, _record, _autostart, new NativeMenuItemSeparator(),
-                _quit,
+                _report, _quit,
             ],
         };
         _tray.Clicked += (_, _) => OpenStatus();
@@ -128,9 +130,12 @@ internal sealed class TrayApp : Application
             SetScreenName: () => ShowChild(NameWindow()),
             Update: UpdateAction,
             OpenEvents: () => Ui.OpenUrl(_runtime.Options.EventsUrl),
-            ReportProblem: () => ShowChild(ReportWindow.Create(_runtime.ReportProblemAsync, OpenLogs)),
+            ReportProblem: ReportProblem,
             OpenLogs: OpenLogs)));
     }
+
+    /// <summary>"Report a problem", from the status window or the tray menu.</summary>
+    private void ReportProblem() => ShowChild(ReportWindow.Create(_runtime.ReportProblemAsync, OpenLogs));
 
     /// <summary>The data folder: companion.log, crash.log, the store and the game records.</summary>
     private void OpenLogs() => Ui.OpenUrl(_runtime.Options.DataDirectory);
@@ -265,8 +270,8 @@ internal sealed class TrayApp : Application
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Ui.Heading("The MTGO add-on"));
         panel.Children.Add(Ui.Text(
-            "Pyro Companion logs your MTGO matches from the files MTGO writes. The add-on also reads the running client " +
-            "(read only: it never plays, clicks or changes anything) to get the exact league, round and the deck you registered."));
+            "Pyro Companion logs your MTGO matches from the files MTGO writes. The add-on also attaches to the running " +
+            "client (it never plays, clicks or changes your games or decks) to get the exact league, round and the deck you registered."));
         panel.Children.Add(Ui.Text(
             "It's a third-party tool that attaches to MTGO, which Wizards of the Coast doesn't endorse. You can switch it " +
             "off here or from the tray menu at any time; your matches are still logged from the files."));

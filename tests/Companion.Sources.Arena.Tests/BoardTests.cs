@@ -311,6 +311,63 @@ public class BoardTests(ITestOutputHelper output)
         Assert.Contains("\"to_objs\":[", Json(cast));
     }
 
+    // The land's ability resolves (Arena deletes it from the stack): the opponent's land gets a stun counter
+    private const string AbilityResolves = """
+        { "gameStateId": 33,
+          "zones": [ { "zoneId": 27, "type": "ZoneType_Stack", "objectInstanceIds": [160, 163] } ],
+          "diffDeletedInstanceIds": [161],
+          "persistentAnnotations": [ { "id": 74, "affectorId": 161, "affectedIds": [220], "type": ["AnnotationType_Counter"], "details": [ { "key": "count", "valueInt32": [1] }, { "key": "counter_type", "valueInt32": [181] } ] } ],
+          "annotations": [
+            { "type": ["AnnotationType_ResolutionStart"], "affectorId": 161, "affectedIds": [161] },
+            { "type": ["AnnotationType_CounterAdded"], "affectorId": 161, "affectedIds": [220] },
+            { "type": ["AnnotationType_ResolutionComplete"], "affectorId": 161, "affectedIds": [161] },
+            { "type": ["AnnotationType_AbilityInstanceDeleted"], "affectorId": 130, "affectedIds": [161] } ] }
+        """;
+
+    [Fact]
+    public void An_ability_is_an_object_on_the_stack_until_its_resolve()
+    {
+        var log = Build(Deal, Turn1, Turn2, CastWithTargets, AbilityAtSpell, CopyIt, AbilityResolves);
+        Assert.Null(BoardRecorder.Check(log));
+        var myLand = ObjOf(log, log.Events, "land", 7001);
+        var cast = log.Events.Single(e => e.K == "cast");
+
+        var ability = Assert.Single(log.Events, e => e.K == "ability");
+        Assert.Equal((myLand, cast.O), (ability.O, ability.ToObj));               // o = its source, its target kept
+        var ab = log.Objects!.Single(o => o.Id == ability.Ab);
+        Assert.Equal((true, "me", 7001), (ab.Ability, ab.Owner, log.Cards[ab.C!.Value].ArenaId));
+        Assert.Contains(ability.Change!, d => d is { To: "stack", P: "me" } && d.O == ab.Id);
+
+        var resolve = log.Events.Single(e => e.K == "resolve" && e.O == ab.Id);
+        Assert.Equal(("me", 7001), (resolve.P, log.Cards[resolve.C!.Value].ArenaId));
+        Assert.Contains(resolve.Change!, d => d is { From: "stack", To: "gone" } && d.O == ab.Id);
+        Assert.Contains(resolve.Change!, d => d.Counters is not null);           // what it did
+        Assert.Contains("\"ability\":true", Json(ab));
+        Assert.Contains("\"ab\":", Json(ability));
+        Assert.DoesNotContain(log.Objects!.Where(o => o.Id != ab.Id), o => o.Ability is not null);
+    }
+
+    // A prepare card's spell half, prepared for my permanent 130: a copy in exile, and Arena's Designation naming both
+    private const string Prepared = """
+        { "gameStateId": 40,
+          "zones": [ { "zoneId": 29, "type": "ZoneType_Exile", "objectInstanceIds": [180] } ],
+          "gameObjects": [ { "instanceId": 180, "grpId": 7010, "type": "GameObjectType_Card", "zoneId": 29, "ownerSeatId": 2, "controllerSeatId": 2, "visibility": "Visibility_Public" } ],
+          "persistentAnnotations": [ { "id": 90, "affectorId": 130, "affectedIds": [130], "type": ["AnnotationType_Designation"],
+            "details": [ { "key": "PreparedCopyZcid", "valueInt32": [180] }, { "key": "DesignationType", "valueInt32": [24] } ] } ] }
+        """;
+
+    [Fact]
+    public void A_prepared_spell_names_the_creature_it_was_prepared_for()
+    {
+        var log = Build(Deal, Turn1, Turn2, Prepared);
+        Assert.Null(BoardRecorder.Check(log));
+        var host = ObjOf(log, log.Events, "land", 7001);
+        var spell = log.Objects!.Single(o => o.C is { } c && log.Cards[c].ArenaId == 7010);
+        Assert.Equal(host, spell.PreparedFor);
+        Assert.Contains("\"prepared_for\":" + host, Json(spell));
+        Assert.DoesNotContain(log.Objects!, o => o != spell && o.PreparedFor is not null);
+    }
+
     [Fact]
     public void Each_turns_start_plus_its_changes_is_the_next_turns_start()
     {

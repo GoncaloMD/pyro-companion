@@ -24,10 +24,12 @@ public sealed class BoardRecorder
     /// One object as the source sees it. <paramref name="Key"/>: the source's id for it, the same across its zone
     /// changes. <paramref name="Side"/>: battlefield and stack: its controller; elsewhere its owner. <paramref name="Zone"/>:
     /// battlefield, hand, library, graveyard, exile, stack, or any other zone name (off the board).
-    /// <paramref name="AttachedTo"/>: the key of the object it's attached to.
+    /// <paramref name="AttachedTo"/>: the key of the object it's attached to. <paramref name="Ability"/>: an ability on
+    /// the stack (Arena), its card its source's. <paramref name="PreparedFor"/>: a prepared spell's creature, by key.
     /// </summary>
     public sealed record Thing(int Key, string Owner, string Side, string Zone, int? Card, bool Tapped = false,
-                               IReadOnlyDictionary<string, int>? Counters = null, int[]? Pt = null, int? AttachedTo = null);
+                               IReadOnlyDictionary<string, int>? Counters = null, int[]? Pt = null, int? AttachedTo = null,
+                               bool Ability = false, int? PreparedFor = null);
 
     /// <summary>Everything the source sees at one moment.</summary>
     public sealed record View(IReadOnlyList<Thing> Things, int LifeMe, int LifeOpp, int HandOpp, int LibraryMe, int LibraryOpp);
@@ -45,10 +47,10 @@ public sealed class BoardRecorder
         public long Entered;       // when it entered its zone (lists keep that order)
     }
 
-    private sealed class Entry(GameEvent e, int? key, int? target)
+    private sealed class Entry(GameEvent e, int? key, int? target, int? ability)
     {
         public GameEvent E = e;
-        public readonly int? Key = key, Target = target;
+        public readonly int? Key = key, Target = target, Ability = ability;
         public IReadOnlyList<int>? Targets;    // a spell's or ability's targets, by key (Target())
         public List<BoardDelta>? Change;
     }
@@ -75,9 +77,10 @@ public sealed class BoardRecorder
 
     /// <summary>
     /// An event, naming its object and target by the source's keys (resolved when the next state is applied). Returns
-    /// its handle, for <see cref="Target"/> (-1: past <see cref="MaxEvents"/>, dropped).
+    /// its handle, for <see cref="Target"/> (-1: past <see cref="MaxEvents"/>, dropped). <paramref name="ability"/>: an
+    /// <c>ability</c> event's own object on the stack (<see cref="GameEvent.Ab"/>).
     /// </summary>
-    public int AddEvent(GameEvent e, int? key = null, int? target = null)
+    public int AddEvent(GameEvent e, int? key = null, int? target = null, int? ability = null)
     {
         if (EventCount >= MaxEvents) return -1;
         if (_turnsSeen.Add(e.T) && _applied)
@@ -85,7 +88,7 @@ public sealed class BoardRecorder
             _started.Add(e.T);
             _turns.Add(new TurnStart(e.T, e.K == "turn" ? e.P : null, Snapshot()));
         }
-        _pending.Add(new Entry(e, key, target));
+        _pending.Add(new Entry(e, key, target, ability));
         return EventCount - 1;
     }
 
@@ -136,7 +139,7 @@ public sealed class BoardRecorder
             if (!_on.TryGetValue(t.Key, out var obj))
             {
                 var id = _objects.Count + 1;
-                _objects.Add(new LogObject(id, t.Card, t.Owner));
+                _objects.Add(new LogObject(id, t.Card, t.Owner, t.Ability ? true : null));
                 _on[t.Key] = obj = new Obj { Id = id, Side = t.Side, Zone = t.Zone, Card = t.Card };
                 entering.Add(t.Key);
             }
@@ -175,6 +178,13 @@ public sealed class BoardRecorder
             (obj.Zone, obj.Side, obj.Card, obj.Tapped, obj.Counters, obj.Pt, obj.AttachedTo) = (t.Zone, t.Side, t.Card, tapped, counters, pt, attached);
         }
 
+        // A prepared spell's creature, as the source states it (on the object: it holds for the object's life, and a
+        // turn's snapshot carries no per-object links). The first link stated is kept.
+        foreach (var t in view.Things)
+            if (t.PreparedFor is { } host && _on.TryGetValue(t.Key, out var spell) && _on.TryGetValue(host, out var creature)
+                && _objects[spell.Id - 1].PreparedFor is null)
+                _objects[spell.Id - 1] = _objects[spell.Id - 1] with { PreparedFor = creature.Id };
+
         // Players
         var players = new List<BoardDelta>();
         if (view.LifeMe != _lifeMe) players.Add(new BoardDelta(Life: new PlayerValue("me", view.LifeMe)));
@@ -188,8 +198,8 @@ public sealed class BoardRecorder
         int? Id(int? key) => key is { } k ? _on.TryGetValue(k, out var o) ? o.Id : before.TryGetValue(k, out var b) ? b.Id : null : null;
         foreach (var p in _pending.Concat(_unresolved))
         {
-            if (p.Key is not null || p.Target is not null)
-                p.E = p.E with { O = Id(p.Key) ?? p.E.O, ToObj = Id(p.Target) ?? p.E.ToObj };
+            if (p.Key is not null || p.Target is not null || p.Ability is not null)
+                p.E = p.E with { O = Id(p.Key) ?? p.E.O, ToObj = Id(p.Target) ?? p.E.ToObj, Ab = Id(p.Ability) ?? p.E.Ab };
             Resolve(p, k => Id(k));
         }
         _unresolved.RemoveAll(p => !Unresolved(p));
@@ -214,7 +224,11 @@ public sealed class BoardRecorder
                 // (a spell's targets aren't what it changes yet: that comes when it resolves)
                 // (a tap goes to an ability naming the card only if that's the state's own event: a trigger earlier in
                 // the batch, such as a land's, didn't tap it)
-                var taker = takers.LastOrDefault(p => p.E.O == d.O && !(d is { Tapped: true, To: null } && p.E.K == "ability" && p != takers[^1])
+                // (an ability's own object goes to its event; a source's zone move to the event about the move, not to a
+                // trigger it caused: an ETB trigger in the state its spell resolved in)
+                var taker = (d.To == "stack" ? takers.LastOrDefault(p => p.E.Ab == d.O && d.O is not null) : null)
+                            ?? (d.To is not null && d.O is not null ? takers.LastOrDefault(p => p.E.O == d.O && p.E.K != "ability") : null)
+                            ?? takers.LastOrDefault(p => p.E.O == d.O && !(d is { Tapped: true, To: null } && p.E.K == "ability" && p != takers[^1])
                                                       || p.E.ToObj == d.O && p.E.K is not ("cast" or "ability"))
                             // the untap step belongs to its turn's start, though the state may come after the draw line
                             ?? (d is { Tapped: false, To: null, P: null } ? takers.FirstOrDefault(p => p.E.K == "turn") : null)
@@ -247,7 +261,7 @@ public sealed class BoardRecorder
     }
 
     private static bool Unresolved(Entry p) =>
-        p.Key is not null && p.E.O is null || p.Target is not null && p.E.ToObj is null || p.Targets is not null && p.E.ToObj is null;
+        p.Key is not null && p.E.O is null || p.Ability is not null && p.E.Ab is null || p.Target is not null && p.E.ToObj is null || p.Targets is not null && p.E.ToObj is null;
 
     /// <summary>The log's events, objects and turns (no board read: <see cref="GameLog.Turns"/> empty).</summary>
     public (List<GameEvent> Events, List<LogObject> Objects, List<TurnStart> Turns) Build()
@@ -255,6 +269,7 @@ public sealed class BoardRecorder
         foreach (var p in _pending)
         {
             if (p.Key is { } k && _on.TryGetValue(k, out var o)) p.E = p.E with { O = o.Id };
+            if (p.Ability is { } ak && _on.TryGetValue(ak, out var ao)) p.E = p.E with { Ab = ao.Id };
             Resolve(p, k => _on.TryGetValue(k, out var t) ? t.Id : null);
         }
         var all = _events.Concat(_pending).Select(e => e.Change is null ? e.E : e.E with { Change = e.Change }).ToList();
@@ -376,9 +391,11 @@ public sealed class BoardRecorder
     public static string? Check(GameLog log)
     {
         var ids = (log.Objects ?? []).Select(o => o.Id).ToHashSet();
+        if ((log.Objects ?? []).FirstOrDefault(o => o.PreparedFor is { } p && !ids.Contains(p)) is { } orphan)
+            return $"object {orphan.Id}: prepared for {orphan.PreparedFor}, which isn't listed";
         foreach (var e in log.Events)
         {
-            var named = new[] { e.O, e.ToObj }.Concat((e.ToObjs ?? []).Select(i => (int?)i)).Concat((e.Change ?? []).SelectMany(d => new[] { d.O, d.AttachedTo is 0 ? null : d.AttachedTo }));
+            var named = new[] { e.O, e.ToObj, e.Ab }.Concat((e.ToObjs ?? []).Select(i => (int?)i)).Concat((e.Change ?? []).SelectMany(d => new[] { d.O, d.AttachedTo is 0 ? null : d.AttachedTo }));
             if (named.OfType<int>().FirstOrDefault(i => !ids.Contains(i)) is var missing and not 0)
                 return $"turn {e.T} {e.K}: object {missing} isn't listed";
         }

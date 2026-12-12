@@ -10,10 +10,11 @@ public sealed record CompanionOptions
     public const string DefaultPublishableKey = "sb_publishable_ig1SNYwFNrDyUCwAnYl8iQ_Q_EbRfsO";
 
     /// <summary>
-    /// The OAuth app "Pyro Companion (spike)" (spike 5). Replace with the real "Pyro Companion" app once it's
-    /// registered (alpha work plan §4); <c>PYRO_COMPANION_CLIENT_ID</c> overrides it meanwhile.
+    /// The OAuth app "Pyro Companion" (a public PKCE client, loopback redirects on ports 47613-47615). A link keeps the
+    /// client id it was made with (<c>CompanionAuth</c>), so changing this never breaks existing links;
+    /// <c>PYRO_COMPANION_CLIENT_ID</c> or companion.json's <c>client_id</c> override it.
     /// </summary>
-    public const string DefaultOAuthClientId = "3b205dbd-00af-4666-997d-450a6e6463cf";
+    public const string DefaultOAuthClientId = "3f2385ed-7335-4378-af34-dca3d152376b";
 
     public string SupabaseUrl { get; init; } = DefaultSupabaseUrl;
     public string PublishableKey { get; init; } = DefaultPublishableKey;
