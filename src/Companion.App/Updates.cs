@@ -7,7 +7,8 @@ namespace Companion.App;
 /// Velopack updates (M7): checked at start, every 6 h, and at once when the server's minimum version is above ours.
 /// A found update is only offered (the tray asks the user); it downloads when they say so, and applies when they pick
 /// "Restart to update" or quit.
-/// The source: GitHub releases of the companion repo (pre-releases included: the alpha), or
+/// The source: GitHub releases of the companion repo, stable ones only (a pre-release tag, v0.2.1-rc1, reaches only
+/// testers who install it by hand; they move on with the next stable release), or
 /// <see cref="Companion.Core.CompanionOptions.UpdateUrl"/> (a folder or URL holding <c>vpk pack</c> output) for local trials.
 /// </summary>
 internal sealed class Updates
@@ -24,7 +25,7 @@ internal sealed class Updates
     public Updates(string? url)
     {
         _manager = string.IsNullOrWhiteSpace(url)
-            ? new UpdateManager(new GithubSource(Repository, null, prerelease: true))
+            ? new UpdateManager(new GithubSource(Repository, null, prerelease: false))
             : new UpdateManager(url);
     }
 

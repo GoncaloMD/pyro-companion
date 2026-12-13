@@ -196,6 +196,50 @@ public class EnricherTests
         Assert.Equal(["Lightning Bolt"], records[0].MyDeck!.Side.Select(c => c.Name));
     }
 
+    /// <summary>MTGO's catalogue as a fixed list, counting what it was asked.</summary>
+    private sealed class FakeCatalog(params (int Id, string Name)[] names) : IMtgoCatalog
+    {
+        public List<int> Asked { get; } = [];
+
+        public IReadOnlyDictionary<int, string> NamesOf(IReadOnlyCollection<int> ids)
+        {
+            Asked.AddRange(ids);
+            return names.Where(n => ids.Contains(n.Id)).ToDictionary(n => n.Id, n => n.Name);
+        }
+    }
+
+    [Fact]
+    public async Task An_mtgo_id_scryfall_lacks_is_named_by_mtgos_catalogue_then_asked_by_name()
+    {
+        // Seen 2026-12-12: the phantom Vintage Cube's retro promos (MTGO set PRM_RTO) have ids Scryfall doesn't list
+        var catalog = new FakeCatalog((144340, "Lightning Bolt"), (555, "Card Scryfall Lacks Too"));
+        var lookup = Lookup();
+        var enricher = new CardEnricher(new CardCache(CompanionDb.InMemory()), lookup, catalog);
+        var record = WithCards([Card(null, 1, mtgoId: 144340), Card(null, 1, mtgoId: 4242), Card(null, 1, mtgoId: 555), Card(null, 1, mtgoId: 666)], []);
+
+        var (records, pass) = await enricher.EnrichAsync([record]);
+
+        var main = records[0].MyDeck!.Main;
+        Assert.Equal(["Lightning Bolt", "Lightning Bolt", "Card Scryfall Lacks Too"], main.Select(c => c.Name));
+        Assert.Equal("oracle-bolt", main[0].OracleId);
+        Assert.Equal(144340, main[0].MtgoId);   // the id read stays
+        Assert.Null(main[2].OracleId);            // named, not known: kept with MTGO's name
+        Assert.Equal([555, 666, 144340], catalog.Asked.Order());   // only the ids Scryfall missed
+        Assert.Equal([666], pass.Unnamed);        // nobody knows it: left out, and said so
+    }
+
+    [Fact]
+    public async Task Mtgos_catalogue_names_cards_while_scryfall_is_down()
+    {
+        var lookup = Lookup();
+        lookup.Down = true;
+        var enricher = new CardEnricher(new CardCache(CompanionDb.InMemory()), lookup, new FakeCatalog((144340, "Mishra's Workshop")));
+
+        var (records, _) = await enricher.EnrichAsync([WithCards([Card(null, 1, mtgoId: 144340)], [])]);
+
+        Assert.Equal("Mishra's Workshop", records[0].MyDeck!.Main[0].Name);
+    }
+
     [Fact]
     public async Task Without_scryfall_records_go_through_as_they_were()
     {

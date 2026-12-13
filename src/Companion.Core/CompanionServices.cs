@@ -43,7 +43,8 @@ public sealed class CompanionServices : IDisposable
         var session = new ApiSession(Auth, Device);
         Uploader = new Uploader(Outbox, Api, session);
         Cards = new CardCache(Db, time);
-        Enricher = new CardEnricher(Cards, cardLookup ?? new ScryfallClient(_http, options.ScryfallUrl));
+        Enricher = new CardEnricher(Cards, cardLookup ?? new ScryfallClient(_http, options.ScryfallUrl),
+            options.MtgoCatalogRoot is { } mtgoRoot ? new MtgoCatalog(mtgoRoot, time) : null);
         Archive = new GameArchive(Db, Path.Combine(options.DataDirectory, "games"), time);
         Streams = new StreamUploader(Archive, Api, session, time);
         Rereader = new GameRereader(Archive, Api, session, Enricher);

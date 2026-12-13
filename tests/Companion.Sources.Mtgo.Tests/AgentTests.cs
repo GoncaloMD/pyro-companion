@@ -159,6 +159,25 @@ public class AgentHintTests
     }
 
     [Fact]
+    public void A_phantom_cube_league_is_a_three_match_league()
+    {
+        // Seen 2026-12-12: the Vintage Cube league's history entry (no tournament id, level 1, no match count in its text)
+        static HistoryMatch Cube(int id, DateTime start) => new(id, 0, start, 0, 2, 2, new HistoryEventInfo(null,
+            "Draft and play matches with your phantom draft deck - on your schedule! \t\n", "DC03C03C03", " Vintage Cube x3", 1, 0, start, null, null));
+        var history = Enumerable.Range(1, 4).Select(i => Cube(i, T.AddHours(i))).ToArray();
+
+        var places = MtgoMatchBuilder.Places(history);
+        Assert.All(history, h => Assert.Equal(EventKind.League, places[h.Id].Kind));
+        Assert.Equal("Vintage Cube x3 League", places[1].Name);
+        Assert.Equal(["league-1", "league-1", "league-1", "league-4"], history.Select(h => places[h.Id].ExternalId));
+
+        // The agent's word is enough, whatever the text says
+        var odd = history[0] with { Event = history[0].Event with { Description = "Some new league text" } };
+        Assert.Equal(EventKind.Play, MtgoMatchBuilder.Places([odd])[1].Kind);
+        Assert.Equal(EventKind.League, MtgoMatchBuilder.Places([odd], new Dictionary<int, int> { [1] = 500 })[1].Kind);
+    }
+
+    [Fact]
     public void A_token_pairs_exactly_whatever_the_times_say()
     {
         LogMatch Log(string token, DateTime first) => new(token, "Opp", [], null, first, first, false, false, new HashSet<int>());

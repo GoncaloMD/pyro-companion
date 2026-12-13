@@ -61,6 +61,12 @@ public sealed record CompanionOptions
     /// <summary>Scryfall's API, for card names, oracle ids and colours (architecture §9).</summary>
     public string ScryfallUrl { get; init; } = Cards.ScryfallClient.DefaultBaseUrl;
 
+    /// <summary>
+    /// Where MTGO is installed, for its card catalogue (names of ids Scryfall doesn't know, <see cref="Cards.MtgoCatalog"/>);
+    /// null: not read. <see cref="FromEnvironment"/> sets ClickOnce's folder.
+    /// </summary>
+    public string? MtgoCatalogRoot { get; init; }
+
     /// <summary>True when sign-in and links go to a dev server instead of pyroledger.com (the tray says so).</summary>
     public bool IsDev => ConsentOriginOverride is not null;
 
@@ -80,6 +86,7 @@ public sealed record CompanionOptions
             ConsentOriginOverride = Environment.GetEnvironmentVariable("PYRO_COMPANION_CONSENT_ORIGIN") ?? file?["consent_origin"]?.GetValue<string>() ?? BuiltIn("PyroDevSiteOrigin"),
             DataDirectory = dataDir,
             UpdateUrl = Environment.GetEnvironmentVariable("PYRO_COMPANION_UPDATE_URL") ?? file?["update_url"]?.GetValue<string>() ?? BuiltIn("PyroDevUpdateUrl"),
+            MtgoCatalogRoot = Cards.MtgoCatalog.DefaultRoot(),
         };
     }
 

@@ -6,7 +6,8 @@ namespace Companion.Core.Cards;
 /// <param name="Resolved">Distinct cards known (cache or Scryfall).</param>
 /// <param name="Unknown">Distinct cards Scryfall doesn't know (e.g. Alchemy-only): they keep the client's name.</param>
 /// <param name="LookupError">Set when Scryfall couldn't be asked: the records went through with what the cache knew.</param>
-public sealed record EnrichPass(int Resolved, int Unknown, string? LookupError);
+/// <param name="Unnamed">MTGO ids nobody could name (Scryfall nor MTGO's catalogue): their cards were left out.</param>
+public sealed record EnrichPass(int Resolved, int Unknown, string? LookupError, IReadOnlyList<int>? Unnamed = null);
 
 /// <summary>
 /// The pipeline's Enricher (architecture §5, §9): turns the cards a source reported into the ledger's spelling.
@@ -20,32 +21,50 @@ public sealed record EnrichPass(int Resolved, int Unknown, string? LookupError);
 /// </list>
 /// Best effort, never blocking: a card nobody knows keeps the client's name, and when Scryfall can't be reached the
 /// records go through with what the cache knows (a later, richer pass may replace them through the outbox).
+/// An MTGO id Scryfall doesn't know and that came without a name (the add-on's deck reads carry ids only) is named
+/// from MTGO's own catalogue (<paramref name="mtgo"/>), then asked by that name.
 /// </summary>
-public sealed class CardEnricher(CardCache cache, ICardLookup lookup)
+public sealed class CardEnricher(CardCache cache, ICardLookup lookup, IMtgoCatalog? mtgo = null)
 {
     public async Task<(IReadOnlyList<ClientMatchRecord> Records, EnrichPass Pass)> EnrichAsync(
         IReadOnlyList<ClientMatchRecord> records, CancellationToken ct = default)
     {
         var cards = records.SelectMany(AllCards).ToList();
         var known = new Dictionary<string, ResolvedCard?>();
+        var named = new Dictionary<int, string>();   // MTGO ids named by MTGO's catalogue
         // By MTGO id first; a foil whose id Scryfall doesn't know is asked again by its regular printing's id; a card
-        // still unknown, by its name
+        // still unknown, by its name (MTGO's catalogue names the ones that came without)
         var error = await ResolveAsync(cards.Select(PrimaryKey).OfType<CardKey>(), known, ct);
         if (error is null)
             error = await ResolveAsync(cards
                 .Where(c => known.GetValueOrDefault(PrimaryKey(c)?.Key ?? "") is null)
                 .Select(Regular).OfType<CardKey>(), known, ct);
+        if (mtgo is not null)   // local files: names the cards even when Scryfall can't be reached
+        {
+            var unnamed = cards.Where(c => c.MtgoId is not null && string.IsNullOrWhiteSpace(c.Name) && Find(c, known, named) is null)
+                .Select(c => c.MtgoId!.Value).ToHashSet();
+            if (unnamed.Count > 0)
+                foreach (var (id, name) in await Task.Run(() => mtgo.NamesOf(unnamed), ct)) named[id] = name;
+        }
         if (error is null)
             error = await ResolveAsync(cards
-                .Where(c => c.MtgoId is not null && !string.IsNullOrWhiteSpace(c.Name) && Find(c, known) is null)
-                .Select(c => new CardKey(c.Name, null)), known, ct);
+                .Where(c => c.MtgoId is not null && NameOf(c, named) is not null && Find(c, known, named) is null)
+                .Select(c => new CardKey(NameOf(c, named), null)), known, ct);
 
-        var enriched = records.Select(r => Enrich(r, known)).ToList();
+        var enriched = records.Select(r => Enrich(r, known, named)).ToList();
+        var dropped = cards.Where(c => c.MtgoId is not null && NameOf(c, named) is null && Find(c, known, named) is null)
+            .Select(c => c.MtgoId!.Value).Distinct().Order().ToList();
         return (enriched, new EnrichPass(
-            cards.Where(c => Find(c, known) is not null).DistinctBy(c => Find(c, known)!.Name).Count(),
-            cards.Where(c => PrimaryKey(c) is not null && Find(c, known) is null).DistinctBy(c => PrimaryKey(c)!.Value.Key).Count(),
-            error));
+            cards.Where(c => Find(c, known, named) is not null).DistinctBy(c => Find(c, known, named)!.Name).Count(),
+            cards.Where(c => PrimaryKey(c) is not null && Find(c, known, named) is null).DistinctBy(c => PrimaryKey(c)!.Value.Key).Count(),
+            error, dropped.Count > 0 ? dropped : null));
     }
+
+    /// <summary>The card's name: the source's, else MTGO's catalogue's for its id.</summary>
+    private static string? NameOf(CardRef c, IReadOnlyDictionary<int, string> named) =>
+        !string.IsNullOrWhiteSpace(c.Name) ? c.Name
+        : c.MtgoId is { } id && named.TryGetValue(id, out var name) ? name
+        : null;
 
     /// <summary>Fills <paramref name="known"/> from the cache, then Scryfall; returns the lookup's error, if any.</summary>
     private async Task<string?> ResolveAsync(IEnumerable<CardKey> keys, Dictionary<string, ResolvedCard?> known, CancellationToken ct)
@@ -75,15 +94,15 @@ public sealed class CardEnricher(CardCache cache, ICardLookup lookup)
         }
     }
 
-    /// <summary>A card's answer: by its MTGO id, else its regular printing's id (a foil), else by its name.</summary>
-    private static ResolvedCard? Find(CardRef c, IReadOnlyDictionary<string, ResolvedCard?> known) =>
+    /// <summary>A card's answer: by its MTGO id, else its regular printing's id (a foil), else by its name (the source's or MTGO's catalogue's).</summary>
+    private static ResolvedCard? Find(CardRef c, IReadOnlyDictionary<string, ResolvedCard?> known, IReadOnlyDictionary<int, string> named) =>
         (PrimaryKey(c) is { } k ? known.GetValueOrDefault(k.Key) : null)
         ?? (Regular(c) is { } r ? known.GetValueOrDefault(r.Key) : null)
-        ?? (c.MtgoId is not null && !string.IsNullOrWhiteSpace(c.Name) ? known.GetValueOrDefault(new CardKey(c.Name, null).Key) : null);
+        ?? (c.MtgoId is not null && NameOf(c, named) is { } name ? known.GetValueOrDefault(new CardKey(name, null).Key) : null);
 
-    private static ClientMatchRecord Enrich(ClientMatchRecord r, IReadOnlyDictionary<string, ResolvedCard?> known)
+    private static ClientMatchRecord Enrich(ClientMatchRecord r, IReadOnlyDictionary<string, ResolvedCard?> known, IReadOnlyDictionary<int, string> named)
     {
-        ResolvedCard? Lookup(CardRef c) => Find(c, known);
+        ResolvedCard? Lookup(CardRef c) => Find(c, known, named);
         CardRef Fix(CardRef c) => Lookup(c) is { } card
             ? c with
             {
@@ -91,8 +110,8 @@ public sealed class CardEnricher(CardCache cache, ICardLookup lookup)
                 TypeLine = card.TypeLine ?? c.TypeLine, Cmc = card.Cmc ?? c.Cmc,
                 Layout = card.Layout ?? c.Layout, ColorIdentity = card.ColorIdentity,
             }
-            : c;
-        // A card with no name (an MTGO id nobody knows: the add-on's deck reads carry ids only) is left out of the list
+            : c with { Name = NameOf(c, named) };   // unknown to Scryfall: MTGO's catalogue's name, if it had one
+        // A card with no name (an MTGO id neither Scryfall nor MTGO's catalogue knows) is left out of the list
         List<CardRef> FixAll(IEnumerable<CardRef> cards) => [.. cards.Select(Fix).Where(c => !string.IsNullOrWhiteSpace(c.Name))];
 
         var deck = r.MyDeck;

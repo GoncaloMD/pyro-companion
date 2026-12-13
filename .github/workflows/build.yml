@@ -4,8 +4,8 @@
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 #
-# A tag with a hyphen (v0.2.1-rc1) is published as a pre-release: releases/latest/download links and stable installs
-# skip it. Code signing (SignPath Foundation) slots in before the upload once the project is approved.
+# A tag with a hyphen (v0.2.1-rc1) is published as a pre-release: releases/latest/download links and the app's update
+# check (stable releases only, Updates.cs) skip it; testers install it by hand. Code signing (SignPath Foundation) slots in before the upload once the project is approved.
 name: Build
 
 on:

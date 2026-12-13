@@ -258,7 +258,8 @@ switch (args[0])
 }
 
 static string Describe(Companion.Core.Cards.EnrichPass pass) =>
-    $"cards: {pass.Resolved} known, {pass.Unknown} unknown" + (pass.LookupError is null ? "" : $" (Scryfall skipped: {pass.LookupError})");
+    $"cards: {pass.Resolved} known, {pass.Unknown} unknown" + (pass.LookupError is null ? "" : $" (Scryfall skipped: {pass.LookupError})")
+    + (pass.Unnamed is { } unnamed ? $"; MTGO ids left out (no name anywhere): {string.Join(", ", unnamed)}" : "");
 
 /// <summary>
 /// How much of the games' compact stats the source observed (ledger docs/game-facts-plan.md §6 phase 1): counts only,

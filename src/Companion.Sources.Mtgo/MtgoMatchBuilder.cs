@@ -14,14 +14,19 @@ public static partial class MtgoMatchBuilder
 {
     public const string Source = "mtgo";
 
-    [GeneratedRegex(@"play up to \d+ (rounds|matches)|five matches|three matches", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"play up to \d+ (rounds|matches)|five matches|three matches|on your schedule", RegexOptions.IgnoreCase)]
     private static partial Regex LeagueText();
 
-    /// <summary>A league's system text ("Play up to 5 rounds…", "…five matches…", "…three matches…"), not a room's free text.</summary>
+    /// <summary>
+    /// A league's system text ("Play up to 5 rounds…", "…five matches…", "…three matches…", and every one says "…on
+    /// your schedule!", e.g. the phantom cube league's "Draft and play matches with your phantom draft deck - on your
+    /// schedule!", seen 2026-12-12), not a room's free text.
+    /// </summary>
     public static bool IsLeague(HistoryMatch m) => m.Event.TournamentId is null && m.Event.OrganizationLevel == 1 && m.Event.Description is { } d && LeagueText().IsMatch(d);
 
-    /// <summary>A league holds 5 matches, or 3 when its text says so.</summary>
-    private static int LeagueSize(HistoryMatch m) => m.Event.Description?.Contains("three matches", StringComparison.OrdinalIgnoreCase) == true ? 3 : 5;
+    /// <summary>A league holds 5 matches, or 3 when its text says so or it's a phantom (cube) league.</summary>
+    private static int LeagueSize(HistoryMatch m) => m.Event.Description is { } d
+        && (d.Contains("three matches", StringComparison.OrdinalIgnoreCase) || d.Contains("phantom", StringComparison.OrdinalIgnoreCase)) ? 3 : 5;
 
     /// <summary>A league untouched this long is taken as finished (or dropped): the next match starts a new one.</summary>
     public static readonly TimeSpan LeagueGap = TimeSpan.FromDays(14);
@@ -30,6 +35,7 @@ public static partial class MtgoMatchBuilder
     /// Where each match sits (§7.3.1). Tournaments: by their id. League matches have no id: per (format code, text), in
     /// play order, a league is a run of up to 5 (3) matches, keyed by its first match's id so later passes over the same
     /// history agree. Everything else is open play, named by its format, never by the room's text.
+    /// A match the agent reported as a league (it's in <paramref name="courses"/>) is one whatever its text says.
     /// <paramref name="courses"/> (match id → the league's <c>CourseId</c>, from the agent) splits runs exactly: a match
     /// of another course starts a new league, whatever the count; so does a match with a course after a run with none
     /// (a league played before the add-on ran), unless MTGO's match number (<paramref name="rounds"/>, from the agent)
@@ -46,7 +52,7 @@ public static partial class MtgoMatchBuilder
             var e = m.Event;
             if (e.TournamentId is { } tid)
                 places[m.Id] = new(EventKind.Tournament, e.Description, tid.ToString(), m.Round > 0 ? m.Round : null);
-            else if (IsLeague(m))
+            else if (e.TournamentId is null && (IsLeague(m) || courses?.ContainsKey(m.Id) == true))
             {
                 var key = (e.GameStructureCode, e.Description);
                 int? course = courses is not null && courses.TryGetValue(m.Id, out var c) ? c : null;
@@ -62,11 +68,11 @@ public static partial class MtgoMatchBuilder
                 if (fresh) run = (m.Id, 0, LeagueSize(m), m.StartTime, course);
                 run = run with { Count = run.Count + 1, Last = m.StartTime, Course = run.Course ?? course };
                 leagues[key] = run;
-                places[m.Id] = new(EventKind.League, $"{e.GameStructureName ?? e.GameStructureCode} League".Trim(), $"league-{run.FirstId}",
+                places[m.Id] = new(EventKind.League, $"{(e.GameStructureName ?? e.GameStructureCode)?.Trim()} League".Trim(), $"league-{run.FirstId}",
                     number ?? run.Count);
             }
             else
-                places[m.Id] = new(EventKind.Play, e.GameStructureName, null, null);
+                places[m.Id] = new(EventKind.Play, e.GameStructureName?.Trim(), null, null);
         }
         return places;
     }

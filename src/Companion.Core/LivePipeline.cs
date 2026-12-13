@@ -105,6 +105,7 @@ public sealed class LivePipeline(CompanionServices core, IReadOnlyList<IMatchSou
             var (enriched, pass) = await core.Enricher.EnrichAsync(records, ct);
             records = SendGameLogs ? enriched : [.. enriched.Select(WithoutGameLogs)];
             if (pass.LookupError is not null) Message?.Invoke($"cards: Scryfall skipped ({pass.LookupError}); sent with the game's names");
+            if (pass.Unnamed is { } unnamed) Message?.Invoke($"cards: MTGO ids neither Scryfall nor MTGO's catalogue knows, left out: {string.Join(", ", unnamed)}");
         }
 
         IReadOnlyList<OutboxEnqueueResult> results;
