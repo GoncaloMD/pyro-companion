@@ -21,6 +21,8 @@ public sealed class MtgoFileSource : IMatchSource
     /// <summary>A log written this recently may still be getting its last lines: its match waits one more scan.</summary>
     public static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Remember = TimeSpan.FromDays(30);
+    /// <summary>How often the draft-log folder is looked at (MTGO writes a draft's log once, when it ends).</summary>
+    public static readonly TimeSpan DraftScanInterval = TimeSpan.FromMinutes(1);
 
     public const string NameHelp = "Set your MTGO screen name: it couldn't be guessed from the game logs.";
     public const string InterruptedHelp = "MTGO closed during a match: waiting for it.";
@@ -32,6 +34,8 @@ public sealed class MtgoFileSource : IMatchSource
     private readonly TimeZoneInfo _zone;
     private volatile string? _configuredName;
     private readonly MtgoAgentHints? _hints;
+    private readonly string _draftFolder;
+    private DateTimeOffset _nextDraftScan = DateTimeOffset.MinValue;
     private const int MaxAgentMatches = 200;
 
     private Cursor _cursor = new();
@@ -63,15 +67,19 @@ public sealed class MtgoFileSource : IMatchSource
         public Dictionary<string, List<AgentHand>> Hands { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>The agent's board messages (game log v2), by match token (or id), kept until the match is sent.</summary>
         public Dictionary<string, List<AgentBoard>> Boards { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Draft logs already recorded (or read and found not to be one), by draft id (E7).</summary>
+        public HashSet<string> Drafts { get; set; } = [];
     }
 
     /// <param name="root">Where MTGO's ClickOnce data lives (<see cref="MtgoPaths.DefaultRoot"/>).</param>
     /// <param name="screenName">My MTGO screen name when the user set it; otherwise the agent's, else guessed from the logs.</param>
     /// <param name="hints">What the MTGO agent reports, when it runs (§7.1).</param>
+    /// <param name="draftFolder">Where MTGO saves draft logs (its option; the Documents folder by default).</param>
     public MtgoFileSource(string root, string clientVersion, string? screenName = null, TimeProvider? time = null,
-                          Func<bool>? mtgoRunning = null, TimeZoneInfo? zone = null, MtgoAgentHints? hints = null)
+                          Func<bool>? mtgoRunning = null, TimeZoneInfo? zone = null, MtgoAgentHints? hints = null, string? draftFolder = null)
     {
         _hints = hints;
+        _draftFolder = draftFolder ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         _root = root;
         _clientVersion = clientVersion;
         _configuredName = string.IsNullOrWhiteSpace(screenName) ? null : screenName.Trim();
@@ -248,10 +256,37 @@ public sealed class MtgoFileSource : IMatchSource
                      .Take(Math.Max(0, _cursor.Boards.Count - MaxAgentMatches)).Select(kv => kv.Key).ToList())
             _cursor.Boards.Remove(key);
 
+        if (Record && now >= _nextDraftScan)
+        {
+            _nextDraftScan = now + DraftScanInterval;
+            RecordDrafts(me, now);
+        }
+
         var status = interrupted && !_mtgoRunning()
             ? new SourceStatus(SourceState.Waiting, InterruptedHelp)
             : new SourceStatus(SourceState.Watching);
         return Done(records, status);
+    }
+
+    /// <summary>
+    /// Drafts (E7): each draft log not recorded yet becomes a recording (the batch's streams, to the archive). Every log
+    /// in the folder counts, old ones included (the archive is local; uploads wait for the server's draft support).
+    /// </summary>
+    private void RecordDrafts(string me, DateTimeOffset now)
+    {
+        foreach (var file in MtgoDraft.Find(_draftFolder, me))
+        {
+            if (_cursor.Drafts.Contains(file.DraftId)) continue;
+            List<string> lines;
+            try
+            {
+                if (File.GetLastWriteTimeUtc(file.Path) > (now - SettleTime).UtcDateTime) continue;   // still being written
+                lines = [.. File.ReadAllLines(file.Path)];
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            if (MtgoDraft.Build(file, lines, _zone, _clientVersion) is { } stream) _streams.Add(stream);
+            _cursor.Drafts.Add(file.DraftId);
+        }
     }
 
     /// <summary>The agent's hand reads of a match, by its token or else its id.</summary>

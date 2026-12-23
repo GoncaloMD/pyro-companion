@@ -117,11 +117,11 @@ public sealed class CardEnricher(CardCache cache, ICardLookup lookup, IMtgoCatal
         var deck = r.MyDeck;
         if (deck is not null)
         {
-            var main = FixAll(deck.Main);
+            var main = MergeByName(FixAll(deck.Main));
             deck = deck with
             {
                 Main = main,
-                Side = FixAll(deck.Side),
+                Side = MergeByName(FixAll(deck.Side)),
                 Commander = FixAll(deck.Commander),
                 Fingerprint = DeckFingerprint.Compute(main),
                 Colors = deck.Colors ?? DeckColors(deck.Main.Select(Lookup)),
@@ -143,6 +143,23 @@ public sealed class CardEnricher(CardCache cache, ICardLookup lookup, IMtgoCatal
         };
 
         return r with { MyDeck = deck, Games = games, Opponent = opponent };
+    }
+
+    /// <summary>
+    /// One line per card in a zone: the client lists each printing on its own (MTGO gives a foil, or another printing,
+    /// its own catalogue id: "Dahar Master" 1 + 2 in one main deck, 2026-12-19), so named copies are summed, the first
+    /// line's ids and data kept.
+    /// </summary>
+    internal static List<CardRef> MergeByName(List<CardRef> cards)
+    {
+        var merged = new List<CardRef>(cards.Count);
+        var at = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var card in cards)
+        {
+            if (at.TryGetValue(card.Name!, out var i)) merged[i] = merged[i] with { Qty = merged[i].Qty + card.Qty };
+            else { at[card.Name!] = merged.Count; merged.Add(card); }
+        }
+        return merged;
     }
 
     /// <summary>The deck's colours: its non-land cards' colour identity; null when no card is known (unknown, never guessed).</summary>

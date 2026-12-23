@@ -65,6 +65,9 @@ public sealed class AppRuntime : IDisposable
     private readonly LoggedFeed _logged = new();
     private readonly ConcurrentQueue<Func<Task>> _commands = new();
     private readonly ConcurrentDictionary<string, SourceStatus> _statuses = new();
+    // Timed events' round clocks not sent yet, the latest per event (the agent's thread adds, the loop sends)
+    private readonly ConcurrentDictionary<int, AgentClock> _clocks = new();
+    private DateTimeOffset _nextClocks;
     private readonly string _logPath;
     private readonly CancellationTokenSource _stop = new();
     private Task? _loop;
@@ -105,11 +108,19 @@ public sealed class AppRuntime : IDisposable
                 _ => null,
             },
         };
+        // Drafts send their packs and picks with their recording (ledger docs/draft-records-plan.md D2)
+        _core.Streams.ReadDraft = stream => stream.Header.Format == MtgoDraft.Format ? MtgoDraft.Replay(stream) : null;
         _pipeline.SourceStatusChanged += (id, status) => _statuses[id] = status;
         _pipeline.Message += Log;
         _pipeline.Logged += match => Log(_logged.Add(match).Text);
         _agent = new MtgoAgentLink(AgentProcess.Launcher(AgentExe() ?? "Companion.MtgoAgent.exe"), _hints);
         _agent.Message += Log;
+        _agent.Clock += clock =>
+        {
+            if (clock.LedgerState is null) return;
+            _clocks[clock.EventId] = clock;
+            _nextClocks = DateTimeOffset.MinValue;   // sent on the loop's next turn
+        };
         _addonOn = _core.Db.GetSetting(AddonSetting) != "0" && AgentExe() is not null;
         _serverAllowsAgent = _core.Db.GetSetting(ServerAgentSetting) != "0";   // offline: the last known value
         Snapshot = Take();
@@ -223,6 +234,7 @@ public sealed class AppRuntime : IDisposable
                 }
                 if (now >= _nextSwitches) await SwitchesAsync(ct);
                 if (now >= _nextInbox) await InboxAsync(ct);
+                if (now >= _nextClocks && !_clocks.IsEmpty) await ClocksAsync(ct);
                 if (now >= _nextAgent)
                 {
                     _nextAgent = now + AgentEvery;
@@ -252,6 +264,31 @@ public sealed class AppRuntime : IDisposable
         catch (Exception e) when (e is HttpRequestException or LedgerApiException or CompanionUnlinkedException or TaskCanceledException)
         {
             _nextSwitches = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(5);
+        }
+    }
+
+    /// <summary>
+    /// Timed events' round clocks to the ledger (the event page's countdown; a finished event closes its ledger event).
+    /// Only the latest per event is kept; a failure waits a minute and sends the latest then.
+    /// </summary>
+    private async Task ClocksAsync(CancellationToken ct)
+    {
+        _nextClocks = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
+        if (!_core.Auth.IsLinked) return;
+        foreach (var (id, clock) in _clocks)
+        {
+            try
+            {
+                var closed = await _core.Api.ReportLiveClockAsync(await _core.Auth.GetAccessTokenAsync(ct: ct), clock, ct);
+                // A newer clock read meanwhile stays to be sent
+                _clocks.TryRemove(new KeyValuePair<int, AgentClock>(id, clock));
+                if (closed) Log($"round clock: event {id} finished, its event closed");
+            }
+            catch (Exception e) when (e is HttpRequestException or LedgerApiException or CompanionUnlinkedException or TaskCanceledException)
+            {
+                Log($"round clock: not sent ({e.Message}), retrying in a minute");
+                return;
+            }
         }
     }
 

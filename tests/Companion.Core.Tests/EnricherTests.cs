@@ -47,6 +47,21 @@ public class EnricherTests
         };
 
     [Fact]
+    public void A_cards_printings_in_one_zone_become_one_line()
+    {
+        // MTGO lists a foil apart from its plain copies (its own catalogue id)
+        var merged = CardEnricher.MergeByName([
+            new CardRef("Dahar Master", 1, null, 101, null),
+            new CardRef("Mountain", 8, null, 5, null),
+            new CardRef("dahar master", 2, null, 102, null),
+        ]);
+
+        Assert.Equal(2, merged.Count);
+        Assert.Equal(("Dahar Master", 3, (int?)101), (merged[0].Name, merged[0].Qty, merged[0].MtgoId));
+        Assert.Equal(("Mountain", 8), (merged[1].Name, merged[1].Qty));
+    }
+
+    [Fact]
     public async Task Names_become_scryfalls_and_get_oracle_ids()
     {
         var enricher = new CardEnricher(new CardCache(CompanionDb.InMemory()), Lookup());
@@ -220,10 +235,12 @@ public class EnricherTests
         var (records, pass) = await enricher.EnrichAsync([record]);
 
         var main = records[0].MyDeck!.Main;
-        Assert.Equal(["Lightning Bolt", "Lightning Bolt", "Card Scryfall Lacks Too"], main.Select(c => c.Name));
+        // Both Bolts (two printings) are one line of 2 since 2026-12-20 (MergeByName)
+        Assert.Equal(["Lightning Bolt", "Card Scryfall Lacks Too"], main.Select(c => c.Name));
+        Assert.Equal(2, main[0].Qty);
         Assert.Equal("oracle-bolt", main[0].OracleId);
         Assert.Equal(144340, main[0].MtgoId);   // the id read stays
-        Assert.Null(main[2].OracleId);            // named, not known: kept with MTGO's name
+        Assert.Null(main[1].OracleId);            // named, not known: kept with MTGO's name
         Assert.Equal([555, 666, 144340], catalog.Asked.Order());   // only the ids Scryfall missed
         Assert.Equal([666], pass.Unnamed);        // nobody knows it: left out, and said so
     }

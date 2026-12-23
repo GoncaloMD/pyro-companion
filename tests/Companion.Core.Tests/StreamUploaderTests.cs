@@ -14,6 +14,7 @@ public sealed class StreamUploaderTests : IDisposable
     private const string RecordingPath = "/rest/v1/rpc/register_game_recording";
     private const string StreamPath = "/rest/v1/rpc/register_game_stream";
     private const string ConfirmPath = "/rest/v1/rpc/confirm_game_stream";
+    private const string DraftPath = "/rest/v1/rpc/save_event_draft";
     private const string HoldingsPath = "/rest/v1/rpc/report_game_stream_holdings";
     private const string ObjectPath = "/storage/v1/object/game-streams/user-1/arena/server-rec.s1-7.jsonl.br";
     private static readonly Guid ServerId = Guid.Parse("01900000-0000-7000-8000-000000000001");
@@ -38,11 +39,11 @@ public sealed class StreamUploaderTests : IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private ArchivedRecording Archived(string match = "M-1")
+    private ArchivedRecording Archived(string match = "M-1", string format = "arena-entries")
     {
         var stream = new GameStream(new GameStreamHeader
         {
-            Format = "arena-entries", FormatVersion = 1, RecordingId = Guid.CreateVersion7(), Source = "arena",
+            Format = format, FormatVersion = 1, RecordingId = Guid.CreateVersion7(), Source = "arena",
             ExternalMatchId = match, ClientVersion = "0.1.13", StartedAt = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero),
             Complete = true, AllowListVersion = 1, ScrubVersion = 1,
         }, ["{\"o\":0}"]);
@@ -103,6 +104,46 @@ public sealed class StreamUploaderTests : IDisposable
         Assert.Equal(0, _server.Count(ObjectPath));
         var report = JsonNode.Parse(_server.Requests.Single(q => q.Path == HoldingsPath).Body)!["p_items"]!.AsArray();
         Assert.Equal(ServerId.ToString(), Assert.Single(report)!["recording_id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_draft_sends_its_packs_and_picks_then_its_file()
+    {
+        Archived("draft-36005923", "mtgo-draft");
+        var draft = new DraftRecord
+        {
+            Source = "mtgo", DraftId = "36005923", StartedAt = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero),
+            Picks = [new DraftPick(1, 1, "Cube", ["A", "B"], ["A"])], Complete = false,
+        };
+        _core.Streams.ReadDraft = s => s.Header.Format == "mtgo-draft" ? draft : null;
+        Registered()
+            .On(DraftPath, Stream("""{"status":"saved","event_id":100000164}"""))
+            .On(StreamPath, Stream("""{"status":"upload","stream_id":7,"path":"user-1/arena/server-rec.s1-7.jsonl.br"}"""))
+            .On(ObjectPath, _ => FakeServer.Json(HttpStatusCode.OK, """{"Key":"game-streams/x"}"""))
+            .On(ConfirmPath, Stream("""{"status":"confirmed","state":"hot"}"""));
+
+        Assert.Equal(new StreamPass(1, 0, 0, null), await _core.Streams.DrainAsync());
+        var sent = JsonNode.Parse(_server.Requests.Single(q => q.Path == DraftPath).Body)!;
+        Assert.Equal(ServerId.ToString(), sent["p_recording_id"]!.GetValue<string>());
+        Assert.Equal(DraftRecord.Version, sent["p_version"]!.GetValue<int>());
+        Assert.Equal("36005923", sent["p_record"]!["draft_id"]!.GetValue<string>());
+        Assert.Equal("A", sent["p_record"]!["picks"]![0]!["picked"]![0]!.GetValue<string>());
+        Assert.Null(sent["p_record"]!["pool"]);
+        Assert.Equal("mtgo-draft", JsonNode.Parse(_server.Requests.Single(q => q.Path == StreamPath).Body)!["p_meta"]!["format"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_match_sends_no_draft()
+    {
+        Archived();
+        _core.Streams.ReadDraft = _ => null;
+        Registered()
+            .On(StreamPath, Stream("""{"status":"upload","stream_id":7,"path":"user-1/arena/server-rec.s1-7.jsonl.br"}"""))
+            .On(ObjectPath, _ => FakeServer.Json(HttpStatusCode.OK, """{"Key":"game-streams/x"}"""))
+            .On(ConfirmPath, Stream("""{"status":"confirmed","state":"hot"}"""));
+
+        await _core.Streams.DrainAsync();
+        Assert.Equal(0, _server.Count(DraftPath));
     }
 
     [Fact]

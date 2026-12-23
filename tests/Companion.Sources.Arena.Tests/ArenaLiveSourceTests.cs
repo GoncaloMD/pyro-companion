@@ -211,4 +211,31 @@ public sealed class ArenaLiveSourceTests : IDisposable
         var ladder = OneShot();
         Assert.Equal((null, null), (ladder.ExternalEventId, ladder.Round));
     }
+
+    [Fact]
+    public void A_limited_entrys_sideboard_is_its_pool_minus_the_main_deck()
+    {
+        // Seen 2026-12-13 (Premier Draft): the course's CardPool holds every pick, its Sideboard missed one; the main
+        // deck's basics (201) aren't pool cards. Sideboard = pool − main: 203 ×3 and the missing 204
+        const string evt = "ArenaDirect_TRK_Play_Sealed_20261204";
+        const string courses = """
+            <== EventGetCoursesV2(abc)
+            {"Courses":[{"CourseId":"course-1","InternalEventName":"ArenaDirect_TRK_Play_Sealed_20261204","CurrentModule":"CreateMatch","CurrentWins":0,"CurrentLosses":0,"CourseDeckSummary":{"Name":"Sealed Deck"},"CourseDeck":{"MainDeck":[{"cardId":201,"quantity":17},{"cardId":202,"quantity":1}],"Sideboard":[{"cardId":203,"quantity":3}]},"CardPool":[202,203,203,203,204]}]}
+
+            """;
+        var match = SyntheticLog.Text.Replace("Traditional_Ladder", evt);
+        var connect = match.IndexOf("{ \"type\": \"GREMessageType_ConnectResp\"", StringComparison.Ordinal);
+        var next = match.IndexOf("{ \"type\": \"GREMessageType_GameStateMessage\"", connect, StringComparison.Ordinal);
+        match = match.Remove(connect, next - connect);
+
+        File.WriteAllText(Current, SessionLog("A", body: courses));
+        string? cursor;
+        using (var first = Source()) cursor = first.Poll().Cursor;
+        Append(Current, match + "\n");
+        using var restarted = Source(cursor);
+        var r = Assert.Single(restarted.Poll().Records);
+
+        Assert.Equal([(201, 17), (202, 1)], r.MyDeck!.Main.Select(c => (c.ArenaId!.Value, c.Qty)).OrderBy(x => x.Item1));
+        Assert.Equal([(203, 3), (204, 1)], r.MyDeck.Side.Select(c => (c.ArenaId!.Value, c.Qty)).OrderBy(x => x.Item1));
+    }
 }

@@ -7,10 +7,13 @@ namespace Companion.Sources.Arena;
 /// <summary>
 /// One event entry as Arena's course listings show it: the course id (the entry, the same on every device), the
 /// record before the next match, and the deck it plays (name, list). Keyed by InternalEventName: Arena allows one
-/// open entry per event.
+/// open entry per event. <paramref name="Pool"/>: a Limited entry's whole card pool (<c>CardPool</c>, grpId → qty;
+/// sprint 2.6, 2026-12-13) — Arena's course <c>Sideboard</c> can miss pool cards, so the list's sideboard is the pool
+/// minus the main deck.
 /// </summary>
 public sealed record ArenaCourse(
-    string? Id, string? DeckName, int Wins, int Losses, Dictionary<int, int>? Main, Dictionary<int, int>? Side);
+    string? Id, string? DeckName, int Wins, int Losses, Dictionary<int, int>? Main, Dictionary<int, int>? Side,
+    Dictionary<int, int>? Pool = null);
 
 /// <summary>
 /// Turns Arena log entries into <see cref="ClientMatchRecord"/>s (architecture §6.4). One state machine per match id:
@@ -410,12 +413,14 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
             var name = course.TryGetProperty("CourseDeckSummary", out var summary) && Str(summary, "Name") is { Length: > 0 } n ? n : null;
             var hasDeck = course.TryGetProperty("CourseDeck", out var deck) && deck.ValueKind == JsonValueKind.Object;
             var main = hasDeck ? CourseCards(deck, "MainDeck") : null;
+            var pool = Count(course, "CardPool");
             _courses[eventName] = new ArenaCourse(
                 Str(course, "CourseId") ?? known?.Id,
                 name ?? known?.DeckName,
                 Int(course, "CurrentWins"), Int(course, "CurrentLosses"),
                 main is { Count: > 0 } ? main : null,
-                main is { Count: > 0 } ? CourseCards(deck, "Sideboard") : null);
+                main is { Count: > 0 } ? CourseCards(deck, "Sideboard") : null,
+                pool.Count > 0 ? pool : known?.Pool);
         }
     }
 
@@ -463,6 +468,10 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
 
         // The deck: the match's own (ConnectResp), else the course's (Arena summarized the opening message)
         var (deckMain, deckSide) = m.Main is not null ? (m.Main, m.Side) : (m.Course?.Main, m.Course?.Side);
+        // Limited: the sideboard is the rest of the pool (Arena's own can miss cards); basics aren't pool cards
+        var pool = m.Course?.Pool ?? (m.EventId is not null ? _courses.GetValueOrDefault(m.EventId)?.Pool : null);
+        if (deckMain is not null && pool is { Count: > 0 } && KindOf(m.EventId) is EventKind.Draft or EventKind.Sealed)
+            deckSide = PoolRest(pool, deckMain);
         DeckList? deck = null;
         if (deckMain is not null)
         {
@@ -539,10 +548,17 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     private static Dictionary<int, int> Count(JsonElement deck, string prop)
     {
         var d = new Dictionary<int, int>();
-        if (deck.TryGetProperty(prop, out var arr))
-            foreach (var x in arr.EnumerateArray()) d[x.GetInt32()] = d.GetValueOrDefault(x.GetInt32()) + 1;
+        if (deck.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            foreach (var x in arr.EnumerateArray())
+                if (x.TryGetInt32(out var id)) d[id] = d.GetValueOrDefault(id) + 1;
         return d;
     }
+
+    /// <summary>The pool's cards not in the main deck (grpId → qty); main cards outside the pool (basics) are ignored.</summary>
+    internal static Dictionary<int, int> PoolRest(Dictionary<int, int> pool, Dictionary<int, int> main) =>
+        pool.Select(kv => (kv.Key, Qty: kv.Value - main.GetValueOrDefault(kv.Key)))
+            .Where(x => x.Qty > 0)
+            .ToDictionary(x => x.Key, x => x.Qty);
 
     /// <summary>A course deck's cards (<c>[{cardId, quantity}]</c>) as grpId → qty.</summary>
     private static Dictionary<int, int> CourseCards(JsonElement deck, string prop)

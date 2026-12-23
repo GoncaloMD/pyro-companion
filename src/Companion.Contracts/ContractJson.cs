@@ -11,6 +11,7 @@ namespace Companion.Contracts;
 [JsonSerializable(typeof(ClientMatchRecord))]
 [JsonSerializable(typeof(IReadOnlyList<ClientMatchRecord>))]
 [JsonSerializable(typeof(List<ClientMatchRecord>))]
+[JsonSerializable(typeof(DraftRecord))]
 public sealed partial class ContractJson : JsonSerializerContext
 {
     /// <summary>One record, compact (the outbox stores it; the server receives it as is).</summary>
@@ -53,6 +54,9 @@ public sealed partial class ContractJson : JsonSerializerContext
 
     public static string Serialize(IReadOnlyList<ClientMatchRecord> records) =>
         JsonSerializer.Serialize(records, Default.IReadOnlyListClientMatchRecord);
+
+    /// <summary>A draft's record as <c>save_event_draft</c> takes it (compact, snake_case).</summary>
+    public static string SerializeDraft(DraftRecord record) => JsonSerializer.Serialize(record, Compact.DraftRecord);
 
     public static ClientMatchRecord? Deserialize(string json) =>
         JsonSerializer.Deserialize(json, Default.ClientMatchRecord);

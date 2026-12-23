@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Companion.Contracts;
 
 namespace Companion.Core.Api;
 
@@ -150,6 +151,42 @@ public sealed class LedgerApi(CompanionOptions options, HttpClient http)
         return new StreamRegistration(
             result?["status"]?.GetValue<string>() ?? throw new InvalidOperationException("register_game_stream returned nothing."),
             result["stream_id"]?.GetValue<long>(), result["path"]?.GetValue<string>(), result["state"]?.GetValue<string>());
+    }
+
+    /// <summary>
+    /// save_event_draft (ledger migration 24): a draft's packs and picks, after its recording is registered.
+    /// Status: saved (with the event it found, if any) | out_of_window (the server keeps none: the draft is too old).
+    /// </summary>
+    public async Task<(string Status, long? EventId)> SaveDraftAsync(string accessToken, Guid recordingId, string recordJson, int version, CancellationToken ct = default)
+    {
+        var result = await RpcAsync(accessToken, "save_event_draft",
+            new JsonObject { ["p_recording_id"] = recordingId, ["p_record"] = JsonNode.Parse(recordJson), ["p_version"] = version }, ct);
+        return (result?["status"]?.GetValue<string>() ?? throw new InvalidOperationException("save_event_draft returned nothing."),
+            result["event_id"]?.GetValue<long?>());
+    }
+
+    /// <summary>
+    /// report_live_event_clock (ledger migration 25): a timed event's round clock. Returns whether it closed the
+    /// ledger's event (a finished tournament). Throws for a clock with no ledger state (see <see cref="AgentClock.LedgerState"/>).
+    /// </summary>
+    public async Task<bool> ReportLiveClockAsync(string accessToken, AgentClock clock, CancellationToken ct = default)
+    {
+        var state = clock.LedgerState ?? throw new ArgumentException("This clock has no ledger state.", nameof(clock));
+        var result = await RpcAsync(accessToken, "report_live_event_clock", new JsonObject
+        {
+            ["p_source"] = "mtgo",
+            ["p_external_id"] = clock.EventId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["p_event_name"] = clock.EventName,
+            ["p_round"] = clock.Round,
+            ["p_total_rounds"] = clock.TotalRounds,
+            ["p_playoffs"] = clock.Playoffs,
+            ["p_state"] = state,
+            ["p_ends_at"] = clock.EndsAt is { } e ? DateTime.SpecifyKind(e, DateTimeKind.Utc) : null,
+            ["p_reported_at"] = DateTime.SpecifyKind(clock.At, DateTimeKind.Utc),
+            ["p_round_started_at"] = clock.RoundStartedAt is { } s ? DateTime.SpecifyKind(s, DateTimeKind.Utc) : null,
+            ["p_matches_remaining"] = clock.MatchesRemaining,
+        }, ct);
+        return (result?["closed_events"]?.GetValue<int>() ?? 0) > 0;
     }
 
     /// <summary>Upload a registered file (write-once: never overwrites). False: something is already stored at that path.</summary>
