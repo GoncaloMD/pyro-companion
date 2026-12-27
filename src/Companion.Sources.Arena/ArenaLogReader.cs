@@ -27,6 +27,7 @@ public sealed class ArenaLogEntry(EntryDirection direction, string userId, strin
 /// Splits Player.log into match entries (architecture §6.2, §12.3): a header line
 /// <c>[UnityCrossThreadLogger]&lt;time&gt;: Match to &lt;userId&gt;: &lt;Kind&gt;</c> (or <c>&lt;userId&gt; to Match: &lt;Kind&gt;</c>)
 /// followed by a JSON body that is one line for server messages and pretty-printed over many lines for client messages.
+/// The draft messages (<see cref="ArenaDraft.Kinds"/>) are read too: requests carry their JSON on the header's own line.
 /// Everything else in the log is skipped.
 /// </summary>
 public static partial class ArenaLogReader
@@ -40,6 +41,24 @@ public static partial class ArenaLogReader
     /// </summary>
     [GeneratedRegex(@"^(?:\[UnityCrossThreadLogger\])?<== (?<k>\w+)\([^)]*\)\s*$")]
     private static partial Regex Response();
+
+    /// <summary>
+    /// A front-door request, <c>==&gt; BotDraftDraftPick {…}</c>, or a notice, <c>Draft.Notify {…}</c>: its JSON follows on
+    /// the same line (or, for a notice, on the next). Read for <see cref="ArenaDraft.Kinds"/> only.
+    /// </summary>
+    [GeneratedRegex(@"^\[UnityCrossThreadLogger\](?:==> (?<k>\w+)|(?<n>Draft\.Notify))\s*(?<json>\{.*)?$")]
+    private static partial Regex Sent();
+
+    /// <summary>A time on a line of its own, written before each front-door response.</summary>
+    [GeneratedRegex(@"^\[UnityCrossThreadLogger\](?<t>\d[^:{]*?\d+:\d+:\d+(?: ?[AP]M)?)\s*$")]
+    private static partial Regex Stamp();
+
+    /// <summary>The frame number Arena's own copies of its logs (<c>UTC_Log - …</c>) put before a header.</summary>
+    [GeneratedRegex(@"^\[\d+\] (?=\[UnityCrossThreadLogger\])")]
+    private static partial Regex Frame();
+
+    /// <summary>A line of one of Arena's own copies, as Player.log has it.</summary>
+    internal static string WithoutFrame(string line) => line.StartsWith('[') ? Frame().Replace(line, "") : line;
 
     /// <summary>The responses that carry course decks (the deck each queue plays: name, list).</summary>
     public static readonly IReadOnlySet<string> CourseResponseKinds = new HashSet<string>
@@ -55,7 +74,7 @@ public static partial class ArenaLogReader
     {
         var splitter = new ArenaEntrySplitter(stats);
         while (reader.ReadLine() is { } line)
-            foreach (var (entry, _) in splitter.Push(line, 0))
+            foreach (var (entry, _) in splitter.Push(WithoutFrame(line), 0))
                 yield return entry;
     }
 
@@ -70,14 +89,37 @@ public static partial class ArenaLogReader
             time = m.Groups["t"].Value.Trim();
             return true;
         }
-        if (Response().Match(line) is { Success: true } r && CourseResponseKinds.Contains(r.Groups["k"].Value))
+        if (Response().Match(line) is { Success: true } r)
         {
-            (direction, userId, kind, time) = (EntryDirection.ToClient, "", r.Groups["k"].Value, null);
-            return true;
+            var name = r.Groups["k"].Value;
+            if (!CourseResponseKinds.Contains(name)) name = DraftKind(name);
+            if (name is not null)
+            {
+                (direction, userId, kind, time) = (EntryDirection.ToClient, "", name, null);
+                return true;
+            }
         }
         (direction, userId, kind, time) = (default, "", "", null);
         return false;
     }
+
+    /// <summary>A draft request or notice: its kind, and its JSON when the line has it.</summary>
+    internal static bool TrySent(string line, out EntryDirection direction, out string kind, out string? json)
+    {
+        (direction, kind, json) = (default, "", null);
+        if (Sent().Match(line) is not { Success: true } m) return false;
+        var notice = m.Groups["n"].Success;
+        if (DraftKind(notice ? m.Groups["n"].Value : m.Groups["k"].Value) is not { } known) return false;
+        // Business events tell of many things; only those with a draft pick are read
+        if (known == ArenaDraft.BusinessEvents && !line.Contains("PickGrpId", StringComparison.Ordinal)) return false;
+        (direction, kind, json) = (notice ? EntryDirection.ToClient : EntryDirection.ToServer, known, m.Groups["json"].Success ? m.Groups["json"].Value : null);
+        return true;
+    }
+
+    internal static string? TimeOf(string line) => Stamp().Match(line) is { Success: true } m ? m.Groups["t"].Value : null;
+
+    private static string? DraftKind(string name) =>
+        name.Replace("_", "", StringComparison.Ordinal) is var plain && ArenaDraft.Kinds.Contains(plain) ? plain : null;
 }
 
 /// <summary>
@@ -92,6 +134,8 @@ public sealed class ArenaEntrySplitter(ArenaLogReader.Stats? stats = null)
     private StringBuilder? _json;
     private int _depth;
     private bool _inString, _escaped;
+    /// <summary>The last time the log showed: a draft message's own header has none.</summary>
+    private string? _lastTime;
 
     /// <summary>Where the entry being read started (its header line), while one is half read; a cursor must not pass it.</summary>
     public long? PendingOffset => _header?.Offset;
@@ -106,13 +150,29 @@ public sealed class ArenaEntrySplitter(ArenaLogReader.Stats? stats = null)
         }
         if (_header is not null && line.TrimStart().StartsWith('{'))
         {
-            _json = new StringBuilder();
-            _depth = 0; _inString = false; _escaped = false;
-            if (Accumulate(line) is { } done) yield return done;
+            if (Begin(line) is { } done) yield return done;
             yield break;
         }
         // Not a body: this line may itself be the next header
-        _header = ArenaLogReader.TryHeader(line, out var direction, out var userId, out var kind, out var time) ? (direction, userId, kind, time, offset) : null;
+        _header = null;
+        if (ArenaLogReader.TryHeader(line, out var direction, out var userId, out var kind, out var time))
+        {
+            _lastTime = time ?? _lastTime;
+            _header = (direction, userId, kind, ArenaDraft.Kinds.Contains(kind) ? _lastTime : time, offset);
+        }
+        else if (ArenaLogReader.TrySent(line, out direction, out kind, out var json))
+        {
+            _header = (direction, "", kind, _lastTime, offset);
+            if (json is not null && Begin(json) is { } done) yield return done;
+        }
+        else _lastTime = ArenaLogReader.TimeOf(line) ?? _lastTime;
+    }
+
+    private (ArenaLogEntry, long)? Begin(string line)
+    {
+        _json = new StringBuilder();
+        _depth = 0; _inString = false; _escaped = false;
+        return Accumulate(line);
     }
 
     private (ArenaLogEntry, long)? Accumulate(string line)

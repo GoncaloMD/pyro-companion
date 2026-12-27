@@ -49,7 +49,7 @@ public sealed class AppRuntime : IDisposable
     private static readonly TimeSpan ArchiveCheckEvery = TimeSpan.FromDays(7);
     private static readonly TimeSpan ArchiveTotalsEvery = TimeSpan.FromMinutes(1);
     /// <summary>Bump when the first-run terms change: everyone sees them again.</summary>
-    public const string TermsVersion = "beta-1";
+    public const string TermsVersion = "beta-2";
     private const string ServerAgentSetting = "server_mtgo_agent_enabled";
     private static readonly TimeSpan SwitchesEvery = TimeSpan.FromHours(3);
     private static readonly TimeSpan InboxEvery = TimeSpan.FromMinutes(2);
@@ -109,7 +109,12 @@ public sealed class AppRuntime : IDisposable
             },
         };
         // Drafts send their packs and picks with their recording (ledger docs/draft-records-plan.md D2)
-        _core.Streams.ReadDraft = stream => stream.Header.Format == MtgoDraft.Format ? MtgoDraft.Replay(stream) : null;
+        _core.Streams.ReadDraft = stream => stream.Header.Format switch
+        {
+            MtgoDraft.Format => MtgoDraft.Replay(stream),
+            ArenaDraft.Format => ArenaDraft.Replay(stream),
+            _ => null,
+        };
         _pipeline.SourceStatusChanged += (id, status) => _statuses[id] = status;
         _pipeline.Message += Log;
         _pipeline.Logged += match => Log(_logged.Add(match).Text);

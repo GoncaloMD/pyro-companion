@@ -93,9 +93,19 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     public bool Record
     {
         get => _record;
-        set { _record = value; if (!value) _preMatch.Clear(); }
+        set { _record = value; if (!value) { _preMatch.Clear(); _drafts?.Clear(); } }
     }
     private bool _record;
+
+    /// <summary>The drafts (masterplan E7), recorded while <see cref="Record"/> is on.</summary>
+    private ArenaDraftRecorder Drafts => _drafts ??= new ArenaDraftRecorder(
+        draft => ArenaDraft.Build(draft, Cards, clientVersion), name => _courses.GetValueOrDefault(name)?.Id);
+    private ArenaDraftRecorder? _drafts;
+
+    /// <summary>The drafts still open, saved with the cursor (nothing re-reads them: a draft can outlive its logs).</summary>
+    public IReadOnlyList<ArenaOpenDraft> OpenDrafts => _drafts?.Open ?? [];
+
+    public void RestoreDrafts(IEnumerable<ArenaOpenDraft>? drafts) { if (_record) Drafts.Restore(drafts); }
 
     /// <summary>Entries before a match opens (its ConnectResp, the last course listings): the next match's first entries.</summary>
     private readonly List<ArenaRecording.Entry> _preMatch = [];
@@ -104,12 +114,12 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
 
     /// <summary>Recordings of the matches still open, as incomplete ones (the one-shot parse; the live source waits for them to end).</summary>
     public IReadOnlyList<GameStream> OpenStreams() =>
-        [.. _open.Values.Where(m => m.Entries is not null && !m.Completed).Select(m => Recording(m, complete: false))];
+        [.. _open.Values.Where(m => m.Entries is not null && !m.Completed).Select(m => Recording(m, complete: false)), .. _drafts?.OpenStreams() ?? []];
 
-    /// <summary>Recordings of the matches that ended (or were dropped unfinished) since the last call.</summary>
+    /// <summary>Recordings of the matches and drafts that ended (or were dropped unfinished) since the last call.</summary>
     public IReadOnlyList<GameStream> TakeStreams()
     {
-        var done = _streams.ToList();
+        List<GameStream> done = [.. _drafts?.Take() ?? [], .. _streams];
         _streams.Clear();
         return done;
     }
@@ -126,13 +136,18 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     public void Accept(ArenaLogEntry e, long? offset = null)
     {
         _entryOffset = offset;
+        if (ArenaDraft.Kinds.Contains(e.Kind))   // no part of any match
+        {
+            if (_record) Drafts.Accept(e);
+            return;
+        }
         if (_record && e.Kind != "MatchGameRoomStateChangedEvent") Keep(e);
         switch (e.Kind)
         {
             case "MatchGameRoomStateChangedEvent": OnRoomState(e); break;
             case "GreToClientEvent": if (_current is not null) OnGre(e.Body); else OnGreBeforeMatch(e.Body); break;
             case "ClientToGremessage": if (_current is not null) OnClient(e.Body); break;
-            case var k when ArenaLogReader.CourseResponseKinds.Contains(k): OnCourses(e.Body); break;
+            case var k when ArenaLogReader.CourseResponseKinds.Contains(k): OnCourses(e.Body, deckSet: k.StartsWith("EventSetDeck", StringComparison.Ordinal)); break;
             default: IgnoredKinds[e.Kind] = IgnoredKinds.GetValueOrDefault(e.Kind) + 1; break;
         }
     }
@@ -197,6 +212,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
         }
         foreach (var m in _open.Values) m.Offset = null;
         _current = null;
+        _drafts?.NewSession();
     }
 
     /// <summary>Completed matches, oldest first. With <paramref name="includeOpen"/>, matches still open are added as incomplete records.</summary>
@@ -236,6 +252,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
                 Changed = true,
             };
             _pendingDeck = null;
+            if (_current.EventId is { } playing) _drafts?.Over(playing);
             if (_record)
             {
                 var m0 = _current;
@@ -400,7 +417,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     /// entry. The match carries only the event's name; the entry (its id, record and deck name) comes from here, and so
     /// does the deck when Arena summarizes the match's opening message (over 50 game objects: no ConnectResp list).
     /// </summary>
-    private void OnCourses(JsonElement body)
+    private void OnCourses(JsonElement body, bool deckSet)
     {
         IEnumerable<JsonElement> courses = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("Courses", out var list) && list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray()
@@ -421,6 +438,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
                 main is { Count: > 0 } ? main : null,
                 main is { Count: > 0 } ? CourseCards(deck, "Sideboard") : null,
                 pool.Count > 0 ? pool : known?.Pool);
+            if (deckSet) _drafts?.Over(eventName);
         }
     }
 

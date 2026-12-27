@@ -15,7 +15,7 @@ namespace Companion.Sources.Arena;
 /// is read from there, then the new log from its start.</item>
 /// <item><b>Cursor:</b> the session and the byte offset to resume from: the oldest match still open, so a companion
 /// restart rebuilds a half-seen match instead of losing it (matches read twice are deduped by the outbox / server).
-/// It also keeps the queues' deck names (listed at login, long before a match) and whether Detailed Logs is on.</item>
+/// It also keeps the queues' deck names (listed at login, long before a match), the drafts still open and whether Detailed Logs is on.</item>
 /// <item><b>First run / a session never seen:</b> <c>Player-prev.log</c> and <c>Player.log</c> are read from the start.</item>
 /// <item><b>Detailed Logs:</b> Arena prints <c>DETAILED LOGS: ENABLED|DISABLED</c> at start; off means no match data
 /// at all, so it's a blocking status (§6.1).</item>
@@ -33,7 +33,8 @@ public sealed class ArenaLiveSource : IMatchSource
         [property: JsonPropertyName("offset")] long Offset,
         [property: JsonPropertyName("deck_names")] Dictionary<string, string>? DeckNames,     // before 0.1.11: read, never written
         [property: JsonPropertyName("detailed_logs")] bool? DetailedLogs,
-        [property: JsonPropertyName("courses")] Dictionary<string, ArenaCourse>? Courses = null);
+        [property: JsonPropertyName("courses")] Dictionary<string, ArenaCourse>? Courses = null,
+        [property: JsonPropertyName("drafts")] IReadOnlyList<ArenaOpenDraft>? Drafts = null);
 
     private readonly string _logDir;
     private readonly Func<string, ArenaCardDatabase?> _openCards;
@@ -114,6 +115,7 @@ public sealed class ArenaLiveSource : IMatchSource
     {
         var c = _saved;
         _assembler.RestoreCourses(c?.Courses, c?.DeckNames);
+        _assembler.RestoreDrafts(c?.Drafts);
         if (c is not null && c.Session == session)
         {
             (_session, _readPos, _detailedLogs) = (session, c.Offset, c.DetailedLogs);
@@ -202,7 +204,8 @@ public sealed class ArenaLiveSource : IMatchSource
         if (_session is null) return null;
         // The earliest of: the oldest open match, an entry half read, everything read
         var offset = new[] { _assembler.OldestOpenOffset, _splitter.PendingOffset, _readPos }.Where(o => o is not null).Min()!.Value;
-        return JsonSerializer.Serialize(new Cursor(_session, offset, null, _detailedLogs, _assembler.Courses.ToDictionary()));
+        return JsonSerializer.Serialize(new Cursor(_session, offset, null, _detailedLogs, _assembler.Courses.ToDictionary(),
+            _assembler.OpenDrafts is { Count: > 0 } drafts ? drafts : null));
     }
 
     /// <summary>A log's identity: a hash of its first 4 KB; null while it's shorter (Arena is just starting).</summary>

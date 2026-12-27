@@ -37,12 +37,14 @@ public static partial class ArenaLogScrubber
         while (input.ReadLine() is { } line)
         {
             if (line.StartsWith("DETAILED LOGS: ", StringComparison.Ordinal)) output.Append(line.TrimEnd('\r')).Append('\n');
-            foreach (var (entry, _) in splitter.Push(line, 0))
+            foreach (var (entry, _) in splitter.Push(ArenaLogReader.WithoutFrame(line), 0))
                 using (entry)
                 {
-                    output.Append(Header(entry, state)).Append('\n');
-                    var body = JsonNode.Parse(entry.Body.GetRawText())!;
-                    output.Append(Clean(body, null, state)!.ToJsonString()).Append('\n');
+                    var header = Header(entry, state);   // first: it numbers me before the body's players
+                    var body = Clean(JsonNode.Parse(entry.Body.GetRawText())!, null, state)!.ToJsonString();
+                    // A request or a notice has its JSON on its own line
+                    var sent = entry.UserId.Length == 0 && (entry.Direction == EntryDirection.ToServer || entry.Kind == ArenaDraft.Notify);
+                    output.Append(header).Append(sent ? ' ' : '\n').Append(body).Append('\n');
                 }
         }
         return output.ToString();
@@ -50,7 +52,9 @@ public static partial class ArenaLogScrubber
 
     private static string Header(ArenaLogEntry e, State state)
     {
-        if (e.UserId.Length == 0) return $"<== {e.Kind}(1)";
+        if (e.UserId.Length == 0)
+            return e.Direction == EntryDirection.ToServer ? $"[UnityCrossThreadLogger]==> {e.Kind}"
+                : e.Kind == ArenaDraft.Notify ? $"[UnityCrossThreadLogger]{e.Kind}" : $"<== {e.Kind}(1)";
         var user = state.Pseudonym("userId", e.UserId);
         return e.Direction == EntryDirection.ToClient
             ? $"[UnityCrossThreadLogger]1/1/2026 12:00:00 PM: Match to {user}: {e.Kind}"
@@ -78,6 +82,11 @@ public static partial class ArenaLogScrubber
                 var text = value.GetValue<string>();
                 if (key is not null && PseudonymPrefix.TryGetValue(key, out var prefix)) return state.Pseudonym(key, text, prefix);
                 if (Uuid().IsMatch(text)) return state.FakeUuid(text);
+                if (text.StartsWith('{'))   // a request's or a payload's JSON, written as text
+                {
+                    try { return Clean(JsonNode.Parse(text), null, state)!.ToJsonString(); }
+                    catch (JsonException) { }
+                }
                 return value;
             default:
                 return node;
