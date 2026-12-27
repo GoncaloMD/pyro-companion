@@ -250,10 +250,14 @@ internal sealed class TrayApp : Application
         var accept = new Button { Content = "Accept", IsDefault = true };
         var decline = new Button { Content = "Decline and quit" };
         var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(Ui.Heading("Pyro Companion (alpha)"));
-        foreach (var paragraph in Terms.Paragraphs) panel.Children.Add(Ui.Text(paragraph));
+        panel.Children.Add(Ui.Heading("Pyro Companion (beta)"));
+        // The text scrolls, so the buttons stay on small screens
+        var text = new StackPanel { Spacing = 10, Margin = new Thickness(0, 0, 16, 0) };
+        foreach (var paragraph in Terms.Paragraphs) text.Children.Add(Ui.Text(paragraph));
+        panel.Children.Add(new ScrollViewer { MaxHeight = 460, Content = text });
         panel.Children.Add(Ui.Buttons(decline, accept));
         var window = Ui.Dialog("Pyro Companion: terms", panel);
+        window.Width = 600;
         var accepted = false;
         accept.Click += (_, _) => { accepted = true; _runtime.AcceptTerms(); window.Close(); StartRuntime(); };
         decline.Click += (_, _) => window.Close();

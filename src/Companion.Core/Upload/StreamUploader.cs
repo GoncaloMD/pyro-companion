@@ -21,7 +21,10 @@ public sealed record StreamPass(int Uploaded, int Kept, int Retrying, string? Er
 /// <item>the upload (write-once), then <c>confirm_game_stream</c>.</item>
 /// </list>
 /// A file the server already has makes this computer a holder (the holdings report); a conflicting, expired or damaged
-/// one stays local for good; a refused one (uploads off, over a cap) is asked again a day later. Failures back off
+/// one stays local for good; a refused one (uploads off, over a cap) is asked again a day later. A draft (E7) also
+/// sends its packs and picks (<c>save_event_draft</c>, read by <see cref="ReadDraft"/>) right after step 1, whatever
+/// happens to its file.
+/// Failures back off
 /// (1 s → 15 min) and the files never leave the PC (plan P7). The first pass after start-up reports every file the
 /// server stores to <c>report_game_stream_holdings</c>.
 /// </summary>
@@ -32,6 +35,9 @@ public sealed class StreamUploader(GameArchive archive, LedgerApi api, ApiSessio
     public static readonly TimeSpan RefusedRetry = TimeSpan.FromDays(1);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    /// <summary>Reads a draft's record from its recording (the host knows the sources' readers); null = not a draft.</summary>
+    public Func<Contracts.GameStream, Contracts.DraftRecord?>? ReadDraft { get; set; }
     private bool _holdingsReported;
 
     /// <summary>Send up to <see cref="BatchSize"/> due recordings. Throws <see cref="CompanionUnlinkedException"/> when unlinked.</summary>
@@ -87,6 +93,10 @@ public sealed class StreamUploader(GameArchive archive, LedgerApi api, ApiSessio
             archive.MarkUpload(r.RecordingId, UploadState.Damaged, server.RecordingId, server.LedgerState);
             return false;
         }
+
+        if (ReadDraft is { } readDraft && readDraft(Contracts.GameStreamFile.Read(bytes)) is { } draft)
+            await session.CallAsync(t => api.SaveDraftAsync(t, server.RecordingId, Contracts.ContractJson.SerializeDraft(draft),
+                Contracts.DraftRecord.Version, ct), ct);
 
         var meta = new JsonObject
         {

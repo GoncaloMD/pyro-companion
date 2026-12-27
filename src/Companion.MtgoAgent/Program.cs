@@ -68,6 +68,11 @@ var wake = new SemaphoreSlim(0);
 var endChecks = new Dictionary<int, DateTime>();   // by match: until when to ask whether it's over (between its games)
 var sweepAt = DateTime.MinValue;                    // the safety sweep's next time
 string? shown = null;                                // the status last sent
+var clockHook = 0;                                   // the round clock's hooks: 0 not tried, 1 installed, -1 not installed
+var clockEvents = new Dictionary<int, Tournament>(); // tournaments whose round clock is followed (mine, until finished)
+var clockPollAt = DateTime.MinValue;                 // during a round: the next look at its matches remaining
+var clocks = new Dictionary<int, string>();          // by tournament: the clock last logged
+var sentClocks = new Dictionary<int, AgentClock>();  // by tournament: the clock last sent (the count's updates reuse it)
 
 
 Send(new AgentMessage(AgentMessage.Status, State: "waiting", Detail: "Waiting for MTGO."));
@@ -96,11 +101,25 @@ async Task<int> RunHooked()
 {
     var sweepEvery = TimeSpan.FromMinutes(1);
     Show("watching");
+    // A tournament of mine already running (the companion restarted mid-event): its clock is followed from now,
+    // not from my next match
+    Queue("round clock", FollowJoinedTournaments);
     while (!RemoteClient.IsDisposed)
     {
         await wake.WaitAsync(tick * passEvery);
         if (Tripped()) return GuardTripped;
         var sweep = DateTime.UtcNow >= sweepAt && (watched.Count > 0 || !games.IsEmpty);
+        // A followed tournament's matches remaining: MTGO sends no signal as tables finish, so it's read every 30 s
+        // while one of mine is in a round (a count of names, never sent; nothing outside a round). Only that list:
+        // the rest of the clock comes with MTGO's own signals. Paused while I'm in a game (the count matters between
+        // games; a game's end asks again at once)
+        if (clockEvents.Count > 0 && DateTime.UtcNow >= clockPollAt && !games.Values.Any(g => g.Playing))
+        {
+            clockPollAt = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            foreach (var (id, t) in clockEvents.ToList())
+                if (sentClocks.TryGetValue(id, out var last) && last.State == nameof(TournamentState.RoundInProgress))
+                    Queue("round clock", () => ReadRemaining(t, id));
+        }
         if (jobs.IsEmpty && endChecks.Count == 0 && !sweep) continue;
         if (!MtgoResponding())
         {
@@ -216,6 +235,7 @@ void Unhook()
     try { if (RemoteClient.IsInitialized) Match.DeckForSideboardingChanged.Clear(); }
     catch (Exception) { }
     UnhookGameplay();
+    UnhookClock();
 }
 
 // The SDK's gameplay hook (game log v2): installed only into an MTGO holding our patches alone. On failure the board
@@ -301,7 +321,16 @@ void CheckEnded()
 {
     var now = DateTime.UtcNow;
     foreach (var (id, until) in endChecks.ToList())
-        if (now > until || games.Values.Any(w => w.Playing && w.Ids?.MatchId == id)) endChecks.Remove(id);
+    {
+        if (games.Values.Any(w => w.Playing && w.Ids?.MatchId == id)) endChecks.Remove(id);
+        else if (now > until)
+        {
+            endChecks.Remove(id);
+            // Not over after 3 min and no next game: its status, so a missed end can be explained (2026-12-19)
+            if (watched.TryGetValue(id, out var w))
+                Send(new AgentMessage(AgentMessage.Log, Detail: $"match {id}: no next game after 3 min, status {Safe(() => (MatchState?)w.Match.State)?.ToString() ?? "unreadable"}"));
+        }
+    }
     ReadEnded();
     foreach (var id in endChecks.Keys.ToList())
         if (!watched.ContainsKey(id)) endChecks.Remove(id);
@@ -344,9 +373,152 @@ void ReportLeague(Match m, League league) =>
     Report(m, "League", () => (Safe(() => (int?)league.CourseId), Safe(() => league.Name), Safe(() => league.Format.Code),
            Safe(() => (int?)league.MatchNumber)), () => league.ActiveDeck);
 
-void ReportTournament(Match m, Tournament t) =>
+void ReportTournament(Match m, Tournament t)
+{
     Report(m, "Tournament", () => (Safe(() => (int?)t.Id), Safe(() => t.Description), Safe(() => t.Format.Code),
            Safe(() => (int?)t.RoundNumber)), () => t.RegisteredDeck);
+    Try("round clock", () => WatchClock(t));
+}
+
+// ---- The round clock (docs/mtgo-round-clock-plan.md in the ledger: logged, and sent to the App for the ledger) ---------------------------
+// A tournament of mine, once seen: its state and round are followed through MTGO's own signals (the SDK's hooks on
+// the tournament model's OnTournamentStateChanged / OnCurrentRoundChanged), read once per change. No polling.
+// Once, at start: the tournaments I'm in that haven't finished
+void FollowJoinedTournaments()
+{
+    ForgetJoinedEvents();
+    foreach (var ev in EventManager.JoinedEvents)
+        if ((object)ev is Tournament t && Safe(() => (TournamentState?)t.State) is { } state
+            && state is not (TournamentState.NotSet or TournamentState.Finished))
+            Try("round clock", () => WatchClock(t));
+}
+
+void WatchClock(Tournament t)
+{
+    if (Safe(() => (int?)t.Id) is not { } id || !clockEvents.TryAdd(id, t)) return;
+    HookClock();
+    ReadClock(t, "found");
+}
+
+// The two hooks, installed once, only into an MTGO holding our patches alone (the guard counts them from then on)
+void HookClock()
+{
+    if (clockHook != 0) return;
+    var before = HookCount();
+    if (before != allowedPatches)
+    {
+        clockHook = -1;
+        Send(new AgentMessage(AgentMessage.Log, Detail: $"round clock hooks not installed: {before?.ToString() ?? "unknown"} patches in MTGO, {allowedPatches} expected"));
+        return;
+    }
+    try
+    {
+        Tournament.StateChanged += (Action<Tournament, TournamentState>)OnTournamentChanged;
+        Tournament.RoundChanged += (Action<Tournament, TournamentRound>)OnTournamentChanged;
+        Tournament.StateChanged.EnsureInitialize();
+        Tournament.RoundChanged.EnsureInitialize();
+        var after = HookCount();
+        allowedPatches = after ?? allowedPatches + 2;
+        clockHook = 1;
+        Send(new AgentMessage(AgentMessage.Log, Detail: $"round clock hooks installed ({after?.ToString() ?? "unknown"} patches in MTGO, {allowedPatches} expected)"));
+    }
+    catch (Exception e) when (e is not OutOfMemoryException)
+    {
+        clockHook = -1;
+        Send(new AgentMessage(AgentMessage.Log, Detail: $"round clock hooks failed: {e.GetType().Name}"));
+        UnhookClock();
+    }
+}
+
+void UnhookClock()
+{
+    try
+    {
+        if (!RemoteClient.IsInitialized) return;
+        Tournament.StateChanged.Clear();
+        Tournament.RoundChanged.Clear();
+    }
+    catch (Exception) { }
+}
+
+// The SDK's callback thread: only the tournaments followed, read on the main loop
+void OnTournamentChanged<T>(Tournament t, T change)
+{
+    try
+    {
+        if (Safe(() => (int?)t.Id) is { } id && clockEvents.ContainsKey(id))
+            Queue("round clock", () => ReadClock(t, $"{typeof(T).Name}: {change}"));
+    }
+    catch (Exception e) when (e is not OutOfMemoryException) { }
+}
+
+// The clock now: logged when it changed. During a round RoundEndTime is the latest the next round starts; between
+// rounds, the next round's start (MTGO's own time, converted to this machine's clock by the SDK)
+void ReadClock(Tournament t, string why)
+{
+    if (Safe(() => (int?)t.Id) is not { } id) return;
+    var state = Safe(() => (TournamentState?)t.State);
+    var round = Safe(() => (int?)t.RoundNumber);
+    var total = Safe(() => (int?)t.TotalRounds);
+    var playoffs = Safe(() => (bool?)t.HasPlayoffs);
+    var ends = Safe(() => (DateTime?)t.RoundEndTime);
+    var left = Safe(() => (TimeSpan?)t.TimeRemaining);
+    var endsUtc = ends is { } e ? (e.Kind == DateTimeKind.Utc ? e : e.ToUniversalTime()) : (DateTime?)null;
+    // During a round: its start (the end MTGO computes is the start + the round's length) and the tables still playing
+    DateTime? startedUtc = null;
+    int? remaining = null;
+    if (state == TournamentState.RoundInProgress)
+    {
+        if (endsUtc is { } end && Safe(() => (TimeSpan?)t.TotalRoundDuration) is { } length) startedUtc = end - length;
+        remaining = MatchesRemaining(t, id, round);
+    }
+    var key = $"{state}|{round}|{endsUtc:yyyy-MM-ddTHH:mm:ss}|{remaining}";
+    if (state == TournamentState.Finished) clockEvents.Remove(id);
+    if (clocks.TryGetValue(id, out var last) && last == key) return;
+    clocks[id] = key;
+    var inMin = endsUtc is { } u ? $"{(u - DateTime.UtcNow).TotalMinutes:F1} min" : "?";
+    Send(new AgentMessage(AgentMessage.Log, Detail:
+        $"round clock: event {id} ({Safe(() => t.Description)}): {state}, round {round}/{total}{(playoffs == true ? " + playoffs" : "")}, " +
+        $"ends {endsUtc:yyyy-MM-dd HH:mm:ss}Z (in {inMin}, kind {ends?.Kind}), started {startedUtc:HH:mm:ss}Z, matches remaining {remaining?.ToString() ?? "?"}, " +
+        $"MTGO time remaining {left} [{why}]"));
+    // To the App, which forwards it to the ledger (the event page's countdown)
+    SendClock(new AgentClock(id, Safe(() => t.Description), round, total, playoffs == true, state?.ToString(), endsUtc,
+        DateTime.UtcNow, startedUtc, remaining));
+}
+
+// The 30 s look during a round: the matches remaining alone, sent with the rest of the clock as last sent
+void ReadRemaining(Tournament t, int id)
+{
+    if (!sentClocks.TryGetValue(id, out var last) || last.State != nameof(TournamentState.RoundInProgress)) return;
+    if (MatchesRemaining(t, id, last.Round) is not { } remaining || remaining == last.MatchesRemaining) return;
+    var clock = last with { MatchesRemaining = remaining, At = DateTime.UtcNow };
+    SendClock(clock);
+}
+
+void SendClock(AgentClock clock)
+{
+    sentClocks[clock.EventId] = clock;
+    if (clock.State == nameof(TournamentState.Finished)) sentClocks.Remove(clock.EventId);
+    Send(new AgentMessage(AgentMessage.ClockKind, Clock: clock));
+}
+
+// The round's matches still being played (mine included), from the names of the players in one: a count only.
+// Also a timed event's own word that my match is over: I'm not among those players. Only for my match of this round
+// with no game of it being played (a concede between games, 2026-12-19)
+int? MatchesRemaining(Tournament t, int id, int? round)
+{
+    var playing = Safe(() => t.CurrentRound?.PlayerNamesWithMatchesInProgress.ToList());
+    if (playing is null) return null;
+    if (me is not null && playing.Count > 0 && !playing.Contains(me, StringComparer.OrdinalIgnoreCase))
+        foreach (var (mid, w) in watched.ToList())
+            if (w.Last.EventType == "Tournament" && w.Last.EventId == id && w.Last.Round == round
+                && !games.Values.Any(g => g.Playing && g.Ids?.MatchId == mid))
+            {
+                Send(new AgentMessage(AgentMessage.Log, Detail: $"match {mid} over (round clock: no longer playing, status {Safe(() => (MatchState?)w.Match.State)})"));
+                EndMatch(mid, w, true);
+            }
+    return (playing.Count + 1) / 2;
+}
 
 void ReportOpenPlay(Match m) => Report(m, "Match", () => (null, null, Safe(() => m.Format.Code), null), () => m.RegisteredDeck);
 
@@ -363,6 +535,7 @@ void ForgetFinishedGames()
         Safe(() => { game.ClearEvents(); return 0; });
         if (watch.Ignored) continue;
         Send(new AgentMessage(AgentMessage.Log, Detail: watch.Stats()));
+        clockPollAt = DateTime.MinValue;   // the round's matches remaining, paused during the game, read again now
         // Its match is asked whether it's over, every 5 s until its next game starts (CheckEnded), 3 min at most
         if (watch.Ids is { } ids && watched.ContainsKey(ids.MatchId)) endChecks[ids.MatchId] = DateTime.UtcNow + TimeSpan.FromMinutes(3);
     }
@@ -410,21 +583,36 @@ void Report(Match m, string type, Func<(int? Event, string? Name, string? Format
 
 // A match I'm in that MTGO now calls complete: one "ended" message, so the file source sends it at once instead of
 // waiting for its log to go quiet. A match whose state can't be read three passes running is let go, unannounced.
+// Complete = MTGO's MatchCompleted flag, alone: the SDK's IsComplete also wants GameClosed (the game window closed),
+// so a match conceded between games read as not complete while its window stayed open (2026-12-19; the SDK's own
+// standings count a result on MatchCompleted alone)
 void ReadEnded()
 {
     foreach (var (id, w) in watched.ToList())
     {
-        var complete = Safe(() => (bool?)w.Match.IsComplete);
+        var state = Safe(() => (MatchState?)w.Match.State);
+        var complete = state is { } st && st != MatchState.Invalid
+            ? st.HasFlag(MatchState.MatchCompleted) || Safe(() => (bool?)w.Match.IsComplete) == true
+            : Safe(() => (bool?)w.Match.IsComplete);
         if (complete is null && ++w.Fails < 3) continue;
-        watched.Remove(id);
-        known.Remove(id);
-        submitted.TryRemove(id, out _);
-        if (complete != true) continue;
-        ended.Add(id);
-        var line = new AgentMessage(AgentMessage.MatchKind, Match: w.Last with { Ended = true }).ToLine();
-        sent[id] = line;
-        Console.WriteLine(line);
+        if (complete == false) continue;
+        if (complete == true) Send(new AgentMessage(AgentMessage.Log, Detail: $"match {id} over (status {state})"));
+        EndMatch(id, w, complete == true);
     }
+}
+
+// A match let go: announced as ended when it is (the file source closes it at once)
+void EndMatch(int id, Watched w, bool over)
+{
+    watched.Remove(id);
+    known.Remove(id);
+    submitted.TryRemove(id, out _);
+    endChecks.Remove(id);
+    if (!over) return;
+    ended.Add(id);
+    var line = new AgentMessage(AgentMessage.MatchKind, Match: w.Last with { Ended = true }).ToLine();
+    sent[id] = line;
+    Console.WriteLine(line);
 }
 
 // The fallback when the gameplay hook isn't installed: each of my current games' fingerprint (life and zone counts,

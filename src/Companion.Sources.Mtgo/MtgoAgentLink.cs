@@ -46,6 +46,9 @@ public sealed class MtgoAgentLink(AgentLauncher launch, MtgoAgentHints hints, Fu
     /// <summary>Notes worth a log line (never a notification).</summary>
     public event Action<string>? Message;
 
+    /// <summary>A timed tournament's round clock changed (on the agent's reading thread).</summary>
+    public event Action<AgentClock>? Clock;
+
     /// <summary>One look: start, stop or restart the agent as the switches and MTGO say. Call every few seconds.</summary>
     public void Step()
     {
@@ -131,6 +134,9 @@ public sealed class MtgoAgentLink(AgentLauncher launch, MtgoAgentHints hints, Fu
                 break;
             case AgentMessage.GameDeckKind when m.GameDeck is not null:
                 hints.PutGameDeck(m.GameDeck);
+                break;
+            case AgentMessage.ClockKind when m.Clock is not null:
+                Clock?.Invoke(m.Clock);
                 break;
             case AgentMessage.Log when m.Detail is not null:
                 Message?.Invoke($"MTGO add-on: {m.Detail}");

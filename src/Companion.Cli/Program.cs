@@ -14,7 +14,7 @@ using Companion.Sources.Mtgo;
 //   companion watch [--log-dir <dir>] [--mtgo-name <name>] [--no-arena] [--no-mtgo] [--no-upload] [--no-record]
 //                                                                           live: Arena's log + MTGO's files, queue and upload each match
 //   companion scrub [<log>...] --out <file>                                  a corpus file without player data (default: the local logs)
-//   companion check-recordings [--log-dir <dir>] [--out-dir <dir>]          record the local Arena logs' matches (masterplan E8), replay
+//   companion check-recordings [--log-dir <dir> | --log <file>] [--out-dir <dir>]          record the local Arena logs' matches (masterplan E8), replay
 //                                                                           each recording and compare with the live read; sizes, times
 //   companion link                                                          sign this computer in (browser) and register it
 //   companion unlink                                                        forget the sign-in on this computer
@@ -28,7 +28,7 @@ const string Version = "0.1.0-dev";
 
 if (args.Length == 0 || args[0] is "-h" or "--help")
 {
-    Console.Error.WriteLine("usage: companion parse-arena [--log-dir <dir>] [--include-open] [--enrich] [--out <file>] | enrich <records.json> [--out <file>] | parse-mtgo [--hours <n>] [--mtgo-name <name>] [--enrich] [--out <file>] | watch [--log-dir <dir>] [--mtgo-name <name>] [--no-arena] [--no-mtgo] [--no-upload] | scrub [<log>...] --out <file> | check-recordings [--log-dir <dir>] [--out-dir <dir>] | link | unlink | status | upload <records.json> | upload-recordings");
+    Console.Error.WriteLine("usage: companion parse-arena [--log-dir <dir>] [--include-open] [--enrich] [--out <file>] | enrich <records.json> [--out <file>] | parse-mtgo [--hours <n>] [--mtgo-name <name>] [--enrich] [--out <file>] | watch [--log-dir <dir>] [--mtgo-name <name>] [--no-arena] [--no-mtgo] [--no-upload] | scrub [<log>...] --out <file> | check-recordings [--log-dir <dir> | --log <file>] [--out-dir <dir>] | link | unlink | status | upload <records.json> | upload-recordings");
     return 2;
 }
 
@@ -40,7 +40,7 @@ switch (args[0])
         var logs = new[] { "Player-prev.log", "Player.log" }.Select(f => Path.Combine(logDir, f)).Where(File.Exists).ToList();
         if (logs.Count == 0) { Console.Error.WriteLine($"no Player.log in {logDir}"); return 1; }
 
-        var install = logs.Select(ArenaPaths.FindInstallDirectory).FirstOrDefault(d => d is not null);
+        var install = logs.Select(f => ArenaPaths.FindInstallDirectory(f)).FirstOrDefault(d => d is not null);
         using var cards = install is null ? null : ArenaCardDatabase.OpenFromInstall(install);
         Console.Error.WriteLine(cards is null ? "card database: not found (names will be null)" : $"card database: {cards.Version}");
 
@@ -150,9 +150,11 @@ switch (args[0])
     case "check-recordings":
     {
         var logDir = Option("--log-dir") ?? ArenaPaths.DefaultLogDirectory();
-        var logs = new[] { "Player-prev.log", "Player.log" }.Select(f => Path.Combine(logDir, f)).Where(File.Exists).ToList();
+        // --log: one file, e.g. a copy from Arena's own Logs folder
+        var logs = Option("--log") is { } one ? [one] : new[] { "Player-prev.log", "Player.log" }.Select(f => Path.Combine(logDir, f)).ToList();
+        logs = [.. logs.Where(File.Exists)];
         if (logs.Count == 0) { Console.Error.WriteLine($"no Player.log in {logDir}"); return 1; }
-        var install = logs.Select(ArenaPaths.FindInstallDirectory).FirstOrDefault(d => d is not null);
+        var install = logs.Select(f => ArenaPaths.FindInstallDirectory(f)).FirstOrDefault(d => d is not null);
         using var cards = install is null ? null : ArenaCardDatabase.OpenFromInstall(install);
         var result = ArenaLogParser.ParseFiles(logs, cards, Version, includeOpen: true, record: true);
         var live = result.Matches.ToDictionary(m => m.ExternalMatchId!, ContractJson.SerializeOne);
@@ -161,7 +163,18 @@ switch (args[0])
         var (same, different, withheld) = (0, 0, 0);
         var sizes = new List<int>();
         var times = new List<double>();
-        foreach (var (stream, i) in result.Streams!.Select((s, i) => (s, i + 1)))
+        foreach (var stream in result.Streams!.Where(s => s.Header.Format == ArenaDraft.Format))
+        {
+            if (stream.Withheld is { } why) { withheld++; Console.WriteLine($"draft: withheld ({why})"); continue; }
+            var file = GameStreamFile.Write(stream);
+            if (outDir is not null) File.WriteAllBytes(Path.Combine(outDir, GameStreamFile.FileName(stream.Header)), file);
+            var draft = ArenaDraft.Replay(GameStreamFile.Read(file), cards);
+            Console.WriteLine($"draft {stream.Header.EventName}: {draft.Picks.Count} packs, {draft.Pool.Count()} cards taken, " +
+                              $"packs of {string.Join("/", draft.Picks.GroupBy(p => p.Pack).Select(g => g.First().Options.Count))}, " +
+                              $"started {draft.StartedAt:u}, {(draft.Complete ? "complete" : "incomplete")}, {file.Length / 1024.0:F1} KB");
+        }
+        var matches = result.Streams!.Where(s => s.Header.Format == ArenaRecording.Format).ToList();
+        foreach (var (stream, i) in matches.Select((s, i) => (s, i + 1)))
         {
             if (stream.Withheld is { } why) { withheld++; Console.WriteLine($"match {i}: withheld ({why})"); continue; }
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -176,7 +189,7 @@ switch (args[0])
                               $"excluded {string.Join(" ", stream.Header.Excluded.Select(kv => $"{kv.Key}={kv.Value}"))}");
         }
         sizes.Sort();
-        Console.WriteLine($"{result.Streams!.Count} recordings: replay = live {same}, differs {different}, withheld {withheld}; " +
+        Console.WriteLine($"{matches.Count} recordings: replay = live {same}, differs {different}, withheld {withheld}; " +
                           (sizes.Count == 0 ? "" : $"median {sizes[sizes.Count / 2] / 1024.0:F1} KB, max {sizes[^1] / 1024.0:F1} KB, " +
                           $"compress median {times.Order().ElementAt(times.Count / 2):F0} ms, max {times.Max():F0} ms"));
         Console.WriteLine(FactsCoverage(result.Matches));

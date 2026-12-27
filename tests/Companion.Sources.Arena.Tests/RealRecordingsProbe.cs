@@ -14,7 +14,7 @@ public class RealRecordingsProbe(ITestOutputHelper output)
         if (!Directory.Exists(root)) return;
         var dir = ArenaPaths.DefaultLogDirectory();
         var install = new[] { "Player-prev.log", "Player.log" }.Select(f => Path.Combine(dir, f)).Where(File.Exists)
-            .Select(ArenaPaths.FindInstallDirectory).FirstOrDefault(d => d is not null);
+            .Select(f => ArenaPaths.FindInstallDirectory(f)).FirstOrDefault(d => d is not null);
         using var cards = install is null ? null : ArenaCardDatabase.OpenFromInstall(install);
         var dump = Environment.GetEnvironmentVariable("PYRO_DUMP_DIR");
         foreach (var file in Directory.EnumerateFiles(root, "*.br", SearchOption.AllDirectories))

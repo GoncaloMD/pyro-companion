@@ -20,10 +20,11 @@ public sealed record AgentMessage(
     AgentMatch? Match = null,
     AgentHand? Hand = null,
     AgentGameDeck? GameDeck = null,
-    AgentBoard? Board = null)
+    AgentBoard? Board = null,
+    AgentClock? Clock = null)
 {
     public const string Hello = "hello", Status = "status", MatchKind = "match", HandKind = "hand", GameDeckKind = "game_deck", Log = "log",
-        BoardKind = "board";
+        BoardKind = "board", ClockKind = "clock";
 
     public string ToLine() => JsonSerializer.Serialize(this, AgentJson.Default.AgentMessage);
 
@@ -104,6 +105,30 @@ public sealed record AgentBoard(
 public sealed record AgentThing(
     int Id, int Cat, string Zone, int Owner, int Ctl, string? Name = null, bool? Tapped = null,
     IReadOnlyDictionary<string, int>? Counters = null, int[]? Pt = null, int? Att = null, int? Src = null);
+
+/// <summary>
+/// A timed tournament's round clock as MTGO shows it (ledger docs/mtgo-round-clock-plan.md), sent when it changes.
+/// </summary>
+/// <param name="State">MTGO's <c>TournamentState</c> name (RoundInProgress, BetweenRounds, Finished…).</param>
+/// <param name="EndsAt">UTC. During a round: the latest the next round starts; between rounds: the next round's start.</param>
+/// <param name="At">When read (UTC): a report older than the server's is ignored.</param>
+/// <param name="RoundStartedAt">UTC, during a round: when it started (MTGO's round timer counts from it).</param>
+/// <param name="MatchesRemaining">During a round: the matches still being played, mine included (MTGO's "matches remaining").</param>
+public sealed record AgentClock(int EventId, string? EventName, int? Round, int? TotalRounds, bool Playoffs, string? State, DateTime? EndsAt, DateTime At,
+    DateTime? RoundStartedAt = null, int? MatchesRemaining = null)
+{
+    /// <summary>
+    /// The ledger's state for MTGO's: <c>round</c>, <c>between</c> (waiting for round 1 counts), <c>finished</c>; null
+    /// for the states with no round clock (drafting, deckbuilding…), which aren't sent on.
+    /// </summary>
+    public string? LedgerState => State switch
+    {
+        "RoundInProgress" => "round",
+        "BetweenRounds" or "WaitingForFirstRoundToStart" => "between",
+        "Finished" => "finished",
+        _ => null,
+    };
+}
 
 /// <summary>A player: <see cref="Me"/> (never the name), life and hidden-zone counts.</summary>
 public sealed record AgentSeat(int Idx, bool Me, int Life, int Hand, int Library);

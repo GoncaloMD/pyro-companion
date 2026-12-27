@@ -21,3 +21,6 @@ spikes/05-sign-in/consent/config.js
 # Python spike caches
 __pycache__/
 *.pyc
+
+# Scrubbed, reviewed test logs
+!tests/corpus/arena/*.log

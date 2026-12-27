@@ -7,10 +7,13 @@ namespace Companion.Sources.Arena;
 /// <summary>
 /// One event entry as Arena's course listings show it: the course id (the entry, the same on every device), the
 /// record before the next match, and the deck it plays (name, list). Keyed by InternalEventName: Arena allows one
-/// open entry per event.
+/// open entry per event. <paramref name="Pool"/>: a Limited entry's whole card pool (<c>CardPool</c>, grpId → qty;
+/// sprint 2.6, 2026-12-13) — Arena's course <c>Sideboard</c> can miss pool cards, so the list's sideboard is the pool
+/// minus the main deck.
 /// </summary>
 public sealed record ArenaCourse(
-    string? Id, string? DeckName, int Wins, int Losses, Dictionary<int, int>? Main, Dictionary<int, int>? Side);
+    string? Id, string? DeckName, int Wins, int Losses, Dictionary<int, int>? Main, Dictionary<int, int>? Side,
+    Dictionary<int, int>? Pool = null);
 
 /// <summary>
 /// Turns Arena log entries into <see cref="ClientMatchRecord"/>s (architecture §6.4). One state machine per match id:
@@ -90,9 +93,19 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     public bool Record
     {
         get => _record;
-        set { _record = value; if (!value) _preMatch.Clear(); }
+        set { _record = value; if (!value) { _preMatch.Clear(); _drafts?.Clear(); } }
     }
     private bool _record;
+
+    /// <summary>The drafts (masterplan E7), recorded while <see cref="Record"/> is on.</summary>
+    private ArenaDraftRecorder Drafts => _drafts ??= new ArenaDraftRecorder(
+        draft => ArenaDraft.Build(draft, Cards, clientVersion), name => _courses.GetValueOrDefault(name)?.Id);
+    private ArenaDraftRecorder? _drafts;
+
+    /// <summary>The drafts still open, saved with the cursor (nothing re-reads them: a draft can outlive its logs).</summary>
+    public IReadOnlyList<ArenaOpenDraft> OpenDrafts => _drafts?.Open ?? [];
+
+    public void RestoreDrafts(IEnumerable<ArenaOpenDraft>? drafts) { if (_record) Drafts.Restore(drafts); }
 
     /// <summary>Entries before a match opens (its ConnectResp, the last course listings): the next match's first entries.</summary>
     private readonly List<ArenaRecording.Entry> _preMatch = [];
@@ -101,12 +114,12 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
 
     /// <summary>Recordings of the matches still open, as incomplete ones (the one-shot parse; the live source waits for them to end).</summary>
     public IReadOnlyList<GameStream> OpenStreams() =>
-        [.. _open.Values.Where(m => m.Entries is not null && !m.Completed).Select(m => Recording(m, complete: false))];
+        [.. _open.Values.Where(m => m.Entries is not null && !m.Completed).Select(m => Recording(m, complete: false)), .. _drafts?.OpenStreams() ?? []];
 
-    /// <summary>Recordings of the matches that ended (or were dropped unfinished) since the last call.</summary>
+    /// <summary>Recordings of the matches and drafts that ended (or were dropped unfinished) since the last call.</summary>
     public IReadOnlyList<GameStream> TakeStreams()
     {
-        var done = _streams.ToList();
+        List<GameStream> done = [.. _drafts?.Take() ?? [], .. _streams];
         _streams.Clear();
         return done;
     }
@@ -123,13 +136,18 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     public void Accept(ArenaLogEntry e, long? offset = null)
     {
         _entryOffset = offset;
+        if (ArenaDraft.Kinds.Contains(e.Kind))   // no part of any match
+        {
+            if (_record) Drafts.Accept(e);
+            return;
+        }
         if (_record && e.Kind != "MatchGameRoomStateChangedEvent") Keep(e);
         switch (e.Kind)
         {
             case "MatchGameRoomStateChangedEvent": OnRoomState(e); break;
             case "GreToClientEvent": if (_current is not null) OnGre(e.Body); else OnGreBeforeMatch(e.Body); break;
             case "ClientToGremessage": if (_current is not null) OnClient(e.Body); break;
-            case var k when ArenaLogReader.CourseResponseKinds.Contains(k): OnCourses(e.Body); break;
+            case var k when ArenaLogReader.CourseResponseKinds.Contains(k): OnCourses(e.Body, deckSet: k.StartsWith("EventSetDeck", StringComparison.Ordinal)); break;
             default: IgnoredKinds[e.Kind] = IgnoredKinds.GetValueOrDefault(e.Kind) + 1; break;
         }
     }
@@ -194,6 +212,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
         }
         foreach (var m in _open.Values) m.Offset = null;
         _current = null;
+        _drafts?.NewSession();
     }
 
     /// <summary>Completed matches, oldest first. With <paramref name="includeOpen"/>, matches still open are added as incomplete records.</summary>
@@ -233,6 +252,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
                 Changed = true,
             };
             _pendingDeck = null;
+            if (_current.EventId is { } playing) _drafts?.Over(playing);
             if (_record)
             {
                 var m0 = _current;
@@ -397,7 +417,7 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     /// entry. The match carries only the event's name; the entry (its id, record and deck name) comes from here, and so
     /// does the deck when Arena summarizes the match's opening message (over 50 game objects: no ConnectResp list).
     /// </summary>
-    private void OnCourses(JsonElement body)
+    private void OnCourses(JsonElement body, bool deckSet)
     {
         IEnumerable<JsonElement> courses = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("Courses", out var list) && list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray()
@@ -410,12 +430,15 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
             var name = course.TryGetProperty("CourseDeckSummary", out var summary) && Str(summary, "Name") is { Length: > 0 } n ? n : null;
             var hasDeck = course.TryGetProperty("CourseDeck", out var deck) && deck.ValueKind == JsonValueKind.Object;
             var main = hasDeck ? CourseCards(deck, "MainDeck") : null;
+            var pool = Count(course, "CardPool");
             _courses[eventName] = new ArenaCourse(
                 Str(course, "CourseId") ?? known?.Id,
                 name ?? known?.DeckName,
                 Int(course, "CurrentWins"), Int(course, "CurrentLosses"),
                 main is { Count: > 0 } ? main : null,
-                main is { Count: > 0 } ? CourseCards(deck, "Sideboard") : null);
+                main is { Count: > 0 } ? CourseCards(deck, "Sideboard") : null,
+                pool.Count > 0 ? pool : known?.Pool);
+            if (deckSet) _drafts?.Over(eventName);
         }
     }
 
@@ -463,6 +486,10 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
 
         // The deck: the match's own (ConnectResp), else the course's (Arena summarized the opening message)
         var (deckMain, deckSide) = m.Main is not null ? (m.Main, m.Side) : (m.Course?.Main, m.Course?.Side);
+        // Limited: the sideboard is the rest of the pool (Arena's own can miss cards); basics aren't pool cards
+        var pool = m.Course?.Pool ?? (m.EventId is not null ? _courses.GetValueOrDefault(m.EventId)?.Pool : null);
+        if (deckMain is not null && pool is { Count: > 0 } && KindOf(m.EventId) is EventKind.Draft or EventKind.Sealed)
+            deckSide = PoolRest(pool, deckMain);
         DeckList? deck = null;
         if (deckMain is not null)
         {
@@ -539,10 +566,17 @@ public sealed class ArenaMatchAssembler(ArenaCardDatabase? cards, string clientV
     private static Dictionary<int, int> Count(JsonElement deck, string prop)
     {
         var d = new Dictionary<int, int>();
-        if (deck.TryGetProperty(prop, out var arr))
-            foreach (var x in arr.EnumerateArray()) d[x.GetInt32()] = d.GetValueOrDefault(x.GetInt32()) + 1;
+        if (deck.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            foreach (var x in arr.EnumerateArray())
+                if (x.TryGetInt32(out var id)) d[id] = d.GetValueOrDefault(id) + 1;
         return d;
     }
+
+    /// <summary>The pool's cards not in the main deck (grpId → qty); main cards outside the pool (basics) are ignored.</summary>
+    internal static Dictionary<int, int> PoolRest(Dictionary<int, int> pool, Dictionary<int, int> main) =>
+        pool.Select(kv => (kv.Key, Qty: kv.Value - main.GetValueOrDefault(kv.Key)))
+            .Where(x => x.Qty > 0)
+            .ToDictionary(x => x.Key, x => x.Qty);
 
     /// <summary>A course deck's cards (<c>[{cardId, quantity}]</c>) as grpId → qty.</summary>
     private static Dictionary<int, int> CourseCards(JsonElement deck, string prop)
